@@ -1,5 +1,6 @@
 import json
 import uuid
+import os
 from pathlib import Path
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
@@ -26,7 +27,10 @@ async def lifespan(app: FastAPI):
     global producer
 
     producer = AIOKafkaProducer(
-        bootstrap_servers="localhost:9092",
+        bootstrap_servers=os.getenv(
+            "KAFKA_BOOTSTRAP_SERVERS",
+            "kafka:29092"
+        ),
         value_serializer=lambda value: json.dumps(value).encode("utf-8")
     )
 
