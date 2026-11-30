@@ -29,7 +29,7 @@ async def lifespan(app: FastAPI):
     producer = AIOKafkaProducer(
         bootstrap_servers=os.getenv(
             "KAFKA_BOOTSTRAP_SERVERS",
-            "kafka:29092"
+            "kafka:9092"
         ),
         value_serializer=lambda value: json.dumps(value).encode("utf-8")
     )
@@ -47,6 +47,9 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+@app.get("/health")
+async def health():
+    return {"status": "healthy"}
 
 @app.post("/upload")
 async def upload_video(file: UploadFile = File(...)):
