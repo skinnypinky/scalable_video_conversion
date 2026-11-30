@@ -53,3 +53,33 @@ python tests/producer.py
 Converted videos are saved in tests/videos/output/. Multiple workers can be started in separate terminals.
 
 The current implementation has been tested locally using three concurrent workers and a batch of 12 conversion jobs. Controlled worker interruption and subsequent job recovery have also been verified.
+
+Job statuses are stored as JSON files in `tests/videos/status/`. Workers update the status from `PROCESSING` to `COMPLETED` after successful conversion.
+
+The FFmpeg worker is also containerized using Docker. The Kafka broker address can be configured through the `KAFKA_BOOTSTRAP_SERVERS` environment variable.
+
+## Running the worker in Docker
+
+Build the worker image:
+
+```bash
+docker build -t video-worker:local ./worker
+```
+
+Start the worker:
+
+```bash
+docker run --rm \
+    --name video-worker \
+    --network host \
+    -v "$PWD/tests/videos:/app/tests/videos" \
+    video-worker:local
+```
+
+Submit jobs using the existing test producer:
+
+```bash
+python tests/producer.py
+```
+
+Input videos, converted videos and job statuses are stored in the mounted directory. Host networking is used for local development.
