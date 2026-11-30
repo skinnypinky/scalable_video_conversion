@@ -3,5 +3,6 @@ __pycache__/
 *.pyc
 
 # Test videos
-# tests/videos/input/*.mp4
+tests/videos/input/*.mp4
 tests/videos/output/
+tests/videos/status/
