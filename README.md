@@ -138,3 +138,33 @@ Check job status from the terminal where JOB_ID was defined:
 
 kubectl exec deployment/ffmpeg-worker -- \
     cat "/app/tests/videos/status/$JOB_ID.json"
+
+### Running the REST API
+
+Install the API dependencies in a separate virtual environment:
+
+```bash
+python3 -m venv restservice/.venv
+source restservice/.venv/bin/activate
+pip install -r restservice/requirements.txt
+```
+
+With Kafka and a worker running, start the API from the project root:
+
+```bash
+KAFKA_BOOTSTRAP_SERVERS=localhost:9092 \
+    python -m uvicorn restservice.apiservice:app \
+    --host 0.0.0.0 --port 8000
+```
+
+Available endpoints:
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/upload` | Submit a video |
+| GET | `/status/{job_id}` | Retrieve job status |
+| GET | `/get/{job_id}` | Download converted video |
+
+Interactive API documentation is available at http://localhost:8000/docs.
+
+The complete upload, conversion, status retrieval and download pipeline has been tested successfully locally.
