@@ -1,13 +1,16 @@
+# Python
 .venv/
 __pycache__/
 *.pyc
 
-# Test videos
+# Worker test data
 tests/videos/input/*.mp4
 tests/videos/output/
 tests/videos/status/
-testdata
-output
-restservice/.venv
-restservice/uploads
-restservice/__pycache__/
+
+# REST service data
+restservice/uploads/
+
+# Generated data
+testdata/
+output/
