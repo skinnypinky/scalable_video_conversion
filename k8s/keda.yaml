@@ -1,0 +1,22 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: ffmpeg-scaler
+  namespace: video-conversion
+spec:
+  scaleTargetRef:
+    name: ffmpeg-worker
+
+  pollingInterval: 5
+  minReplicaCount: 1
+  maxReplicaCount: 3
+
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka.video-conversion.svc.cluster.local:9092
+        consumerGroup: ffmpeg-workers
+        topic: video-jobs
+        lagThreshold: "2"
+        offsetResetPolicy: earliest
+
