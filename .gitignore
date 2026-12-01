@@ -10,6 +10,8 @@ tests/videos/status/
 
 # REST service data
 restservice/uploads/
+restservice/video-conversion-api.tar
+commands
 
 # Generated data
 testdata/
