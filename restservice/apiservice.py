@@ -144,3 +144,6 @@ def get_video(job_id: uuid.UUID):
         filename=f"{job_id}.webm"
     )
 
+@app.get("/healthz", include_in_schema=False)
+async def healthz():
+    return {"status": "ok"}
