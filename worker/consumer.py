@@ -8,6 +8,8 @@ from pathlib import Path
 
 from confluent_kafka import Consumer, KafkaError, KafkaException, TopicPartition
 
+from prometheus_client import Counter, Gauge, Histogram, start_http_server
+
 from converter import convert_video
 from status import STATUS_DIR, read_status, update_status
 
@@ -34,6 +36,61 @@ consumer = Consumer({
 
 
 MAX_FAILURES = 3
+
+JOBS_COMPLETED = Counter(
+    "video_worker_jobs_completed_total",
+    "Jobs newly marked as completed"
+)
+
+JOBS_FAILED = Counter(
+    "video_worker_jobs_failed_total",
+    "Jobs newly marked as permanently failed"
+)
+
+CONVERSION_FAILURES = Counter(
+    "video_worker_conversion_failures_total",
+    "Failed FFmpeg conversion attempts"
+)
+
+DUPLICATE_JOBS = Counter(
+    "video_worker_duplicate_jobs_total",
+    "Previously finished jobs skipped on redelivery"
+)
+
+ACTIVE_CONVERSIONS = Gauge(
+    "video_worker_active_conversions",
+    "Currently active FFmpeg conversions"
+)
+
+CONVERSION_DURATION = Histogram(
+    "video_worker_conversion_duration_seconds",
+    "Duration of conversion attempts in seconds",
+    ["outcome"],
+    buckets=(1, 2, 5, 10, 15, 20, 30, 45,
+             60, 90, 120, 180, 300, 600)
+)
+
+for outcome in ("success", "failure", "interrupted"):
+    CONVERSION_DURATION.labels(outcome)
+
+
+def measured_conversion(input_path, output_path):
+    started = time.perf_counter()
+    outcome = "interrupted"
+
+    with ACTIVE_CONVERSIONS.track_inprogress():
+        try:
+            convert_video(input_path, output_path)
+            outcome = "success"
+        except (subprocess.CalledProcessError,
+                subprocess.TimeoutExpired):
+            outcome = "failure"
+            CONVERSION_FAILURES.inc()
+            raise
+        finally:
+            CONVERSION_DURATION.labels(outcome).observe(
+                time.perf_counter() - started
+            )
 
 
 def process_job(job):
@@ -70,6 +127,7 @@ def process_job(job):
         failures = (status or {}).get("conversion_failures", 0)
 
         if status and status.get("status") == "FAILED":
+            DUPLICATE_JOBS.inc()
             print(f"Job already failed: {job_id}", flush=True)
             return "FAILED"
 
@@ -79,6 +137,7 @@ def process_job(job):
             and output.is_file()
             and output.stat().st_size > 0
         ):
+            DUPLICATE_JOBS.inc()
             print(f"Job already completed: {job_id}", flush=True)
             return "COMPLETED"
 
@@ -87,7 +146,7 @@ def process_job(job):
         update_status(job_id, "PROCESSING", failures)
 
         try:
-            convert_video(
+            measured_conversion(
                 job["input_path"],
                 job["output_path"]
             )
@@ -103,16 +162,21 @@ def process_job(job):
 
             if failures >= MAX_FAILURES:
                 update_status(job_id, "FAILED", failures)
+                JOBS_FAILED.inc()
                 return "FAILED"
 
             update_status(job_id, "PENDING", failures)
             return None
 
         update_status(job_id, "COMPLETED", failures)
+        JOBS_COMPLETED.inc()
         return "COMPLETED"
 
 
 try:
+    start_http_server(9100)
+    print("Prometheus metrics listening on port 9100", flush=True)
+
     consumer.subscribe(["video-jobs"])
 
     print("Worker started. Waiting for jobs...", flush=True)
