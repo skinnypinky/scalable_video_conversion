@@ -1,0 +1,37 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topic-init
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 180
+  template:
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+
+      containers:
+        - name: topic-init
+          image: apache/kafka:4.1.2
+          imagePullPolicy: IfNotPresent
+
+          env:
+            - name: KAFKA_HEAP_OPTS
+              value: "-Xms128m -Xmx256m"
+
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              /opt/kafka/bin/kafka-topics.sh \
+                --bootstrap-server kafka:9092 \
+                --create \
+                --if-not-exists \
+                --topic video-jobs \
+                --partitions 12 \
+                --replication-factor 3 \
+                --config min.insync.replicas=2
+
+              /opt/kafka/bin/kafka-topics.sh \
+                --bootstrap-server kafka:9092 \
+                --describe \
+                --topic video-jobs

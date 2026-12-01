@@ -1,0 +1,7 @@
+image:
+  pullPolicy: IfNotPresent
+
+prometheus:
+  operator:
+    enabled: true
+    port: 8080

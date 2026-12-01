@@ -1,0 +1,29 @@
+deployment:
+  replicas: 1
+
+image:
+  pullPolicy: IfNotPresent
+
+service:
+  spec:
+    type: NodePort
+
+ports:
+  web:
+    nodePort: 30080
+  websecure:
+    expose:
+      default: false
+
+ingressClass:
+  enabled: true
+  name: traefik
+  isDefaultClass: false
+
+providers:
+  kubernetesIngress:
+    enabled: true
+
+ingressRoute:
+  dashboard:
+    enabled: false

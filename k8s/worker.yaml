@@ -33,5 +33,5 @@ spec:
       volumes:
         - name: video-storage
           persistentVolumeClaim:
-            claimName: video-storage
+            claimName: shared-video-storage
 
