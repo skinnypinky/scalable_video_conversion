@@ -31,6 +31,7 @@ async def lifespan(app: FastAPI):
             "KAFKA_BOOTSTRAP_SERVERS",
             "localhost:9092"
         ),
+        acks="all",
         value_serializer=lambda value: json.dumps(value).encode("utf-8")
     )
 

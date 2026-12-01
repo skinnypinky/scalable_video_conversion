@@ -27,7 +27,9 @@ Kafka data is kept in a named Docker volume, and video data in `tests/videos/`. 
 
 ## Kubernetes development
 
-Requires Docker, kind, kubectl and Helm. These instructions assume an existing kind cluster named `demo1` on a Debian host.
+Requires Docker, kind, kubectl and Helm. These instructions assume an existing kind cluster named `demo1` on a Debian host, with three worker nodes (`demo1-worker`, `demo1-worker2`, `demo1-worker3`).
+
+**Important:** The current Kafka manifests describe the already migrated three-broker cluster. They require its existing initialized Kafka volumes and dynamic KRaft membership. The deployment commands below are for reapplying manifests to that cluster, not for bootstrapping a fresh cluster. A portable fresh-cluster initialization procedure is not yet implemented. Use Docker Compose for a fresh local development environment.
 
 ### Host setup
 
@@ -67,7 +69,7 @@ for node in $(kind get nodes --name demo1); do
 done
 ```
 
-### Deploy the application
+### Deploy or update the application on the existing cluster
 
 ```bash
 docker build -t video-worker:local ./worker
@@ -79,12 +81,40 @@ kubectl config use-context kind-demo1
 kubectl create namespace video-conversion --dry-run=client -o yaml | kubectl apply -f -
 kubectl config set-context --current --namespace=video-conversion
 
+# Verify the existing Kafka volumes before applying the manifests.
+kubectl get pvc kafka-storage kafka-2-storage kafka-3-storage
+```
+
+All three Kafka PVCs must already exist and be Bound to the initialized storage for this cluster. If they do not, stop here; do not create or format replacement storage as part of this procedure.
+
+```bash
 kubectl apply -f k8s/kafka-storage.yaml
+kubectl apply -f k8s/kafka-1-config.yaml
+kubectl apply -f k8s/kafka-1-service.yaml
 kubectl apply -f k8s/kafka.yaml
+kubectl apply -f k8s/kafka-2.yaml
+kubectl apply -f k8s/kafka-3.yaml
+
 kubectl rollout status deployment/kafka --timeout=180s
-kubectl exec deployment/kafka -c kafka -- /opt/kafka/bin/kafka-topics.sh \
-    --bootstrap-server kafka:9092 --create --if-not-exists \
-    --topic video-jobs --partitions 12 --replication-factor 1
+kubectl rollout status deployment/kafka-2 --timeout=180s
+kubectl rollout status deployment/kafka-3 --timeout=180s
+
+kubectl exec deployment/kafka-2 -c kafka -- \
+    /opt/kafka/bin/kafka-metadata-quorum.sh \
+    --bootstrap-server kafka:9092 describe --status
+
+kubectl exec deployment/kafka-2 -c kafka -- \
+    /opt/kafka/bin/kafka-topics.sh \
+    --bootstrap-server kafka:9092 --describe --topic video-jobs
+
+kubectl exec deployment/kafka-2 -c kafka -- \
+    /opt/kafka/bin/kafka-topics.sh \
+    --bootstrap-server kafka:9092 --describe --under-replicated-partitions
+```
+
+Verify three voting controllers, 12 job partitions with replication factor 3 and minimum ISR 2, and no under-replicated partitions. The existing topic must not be recreated. If broker configuration changes require restarts, restart only one broker at a time and verify that metadata and topic replicas have caught up before proceeding.
+
+```bash
 
 kubectl apply -f k8s/shared-storage.yaml
 kubectl apply -f k8s/worker.yaml
@@ -94,7 +124,7 @@ kubectl get pods -o wide
 kubectl get pvc
 ```
 
-Kafka uses a dedicated 5 GiB ReadWriteOnce PVC with the kind `standard` StorageClass. The API and workers share an NFS ReadWriteMany PVC mounted at `/app/tests/videos`. Kafka advertises its fully qualified service hostname for access across namespaces.
+Each Kafka broker uses a separate 5 GiB ReadWriteOnce PVC with the kind `standard` StorageClass. The existing Kafka PVs have been patched to use the `Retain` reclaim policy. The API and workers share an NFS ReadWriteMany PVC mounted at `/app/tests/videos`. Clients bootstrap through `kafka.video-conversion.svc.cluster.local:9092`; the brokers advertise individual fully qualified Service hostnames (`kafka-1`, `kafka-2`, `kafka-3` in the `video-conversion` namespace).
 
 Expose the API in a separate terminal:
 
@@ -164,7 +194,7 @@ ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30 -t 10 \
     -c:v libx264 -pix_fmt yuv420p tests/videos/input/input.mp4
 ```
 
-Use port `8000` for Compose or `8001` for Kubernetes:
+Choose a base URL: `http://localhost:8000` for Compose, `http://localhost:8001` for Kubernetes port forwarding, or `http://$NODE_IP:30080` for Traefik (see the ingress section below). The example uses port forwarding:
 
 ```bash
 BASE_URL=http://localhost:8001
@@ -187,26 +217,14 @@ ffprobe -hide_banner /tmp/converted.webm
 | GET | `/get/{job_id}` | Download converted video |
 | GET | `/healthz` | HTTP health check |
 
-To test Kubernetes autoscaling, submit a batch with port forwarding active:
+To test Kubernetes autoscaling, submit a batch using the selected Kubernetes `BASE_URL`:
 
 ```bash
 for i in {1..18}; do
-    curl -fsS -F 'file=@tests/videos/input/input.mp4' http://localhost:8001/upload
+    curl -fsS -F 'file=@tests/videos/input/input.mp4' "$BASE_URL/upload"
     echo
 done
 ```
-
-## Current status
-
-- End-to-end conversion verified in Docker Compose and Kubernetes.
-- Compose worker scaling from one to three containers verified.
-- Kubernetes batch test: all 18 jobs completed, Kafka lag returned to zero, and KEDA scaled from one to three workers and back to one.
-- Controlled Kafka pod replacement preserved the topic, test message and committed consumer offset. A new job was successfully converted and downloaded after restart.
-- REST API HPA scaled from one to three replicas and back to one in three tests. API replicas were observed on all three kind worker nodes while the FFmpeg worker remained at one replica.
-- API health probes and rolling update verified; no API container restarts were observed. Forced liveness-failure recovery remains untested.
-- Final preliminary HTTP test: 16 client threads for 120 seconds, GET `/openapi.json` through the Kubernetes Service, up to 200 requests per TCP connection. 694,592 successful requests and zero failures (approximately 5,788 requests/s). Earlier tests opening a new connection per request encountered client socket errors consistent with source-port exhaustion. These results are not a controlled throughput comparison or a video upload benchmark.
-
-Kafka is still a single broker with node-local storage, and NFS is a single point of failure. Persistence does not provide high availability. Recovery during active conversions and permanent node failure remains unverified. External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup. Traefik, monitoring, k6, Chaos Mesh and Kubespray deployment remain to be implemented or tested. All kind nodes share one physical host; repeat scalability tests on the final VM cluster.
 
 ## Traefik ingress
 
@@ -238,7 +256,7 @@ NODE_IP=$(kubectl get node demo1-worker \
 curl "http://$NODE_IP:30080/healthz"
 ```
 
-Swagger UI is available at http://NODE_IP:30080/docs.
+Swagger UI is available at `http://<NODE_IP>:30080/docs`, substituting the actual node IP.
 
 Direct API port forwarding is no longer required when
 the NodePort is reachable.
@@ -247,9 +265,74 @@ the NodePort is reachable.
 
 - End-to-end video conversion through Traefik.
 - Load balancing across three REST API replicas.
-- 567,632 successful HTTP requests over 120 seconds.
-- Zero failed requests with 16 concurrent clients.
+- 567,632 successful GET requests to `/openapi.json` over 120 seconds through Traefik.
+- Zero failed requests with 16 concurrent clients using persistent HTTP connections. This is a preliminary HTTP-only test, not a video upload throughput benchmark.
 - Automatic scaling: 1 -> 2 -> 3 -> 2 -> 1 replicas.
 
 The current ingress uses one Traefik replica and HTTP
 without TLS or authentication for local development.
+
+## Kafka Replication and Fault Tolerance
+
+The Kubernetes deployment runs three Apache Kafka 4.1.2 brokers using a dynamic KRaft controller quorum.
+
+### Configuration
+
+- Three combined broker/controller instances.
+- One broker per Kubernetes worker node.
+- Independent 5 GiB persistent volumes with Retain reclaim policies.
+- Twelve partitions in the `video-jobs` topic.
+- Replication factor of 3 for job messages and consumer offsets.
+- Minimum in-sync replicas of 2.
+- REST API producer acknowledgements set to `all`.
+- Shared bootstrap Service providing access to all available brokers.
+- Balanced preferred partition leadership.
+
+### Fault-tolerance experiment
+
+The original single-broker Kafka cluster was migrated to a three-broker cluster while preserving its cluster identity, existing topic identities and committed consumer offsets.
+
+A baseline video conversion was performed with all three brokers online. Broker 1, which was the active controller leader, was then scaled down to zero replicas.
+
+Kafka automatically elected broker 2 as the new controller leader. All twelve job partitions remained available with two in-sync replicas.
+
+A new video was uploaded, converted and downloaded successfully while broker 1 remained offline.
+
+| Metric | Baseline | Broker outage |
+|---|---|---|
+| Available brokers | 3 | 2 |
+| Available job partitions | 12 | 12 |
+| In-sync replicas per job partition | 3 | 2 |
+| Video codec | VP9 | VP9 |
+| Resolution | 1280 × 720 | 1280 × 720 |
+| Duration | 10 seconds | 10 seconds |
+| Output size | 2,538,177 bytes | 2,538,177 bytes |
+| Successful conversion | Yes | Yes |
+
+Broker 1 was subsequently restored. All controller metadata and topic replicas resynchronized, with zero under-replicated partitions and zero consumer lag. A preferred replica election restored balanced partition leadership.
+
+The two WebM files had the same size and reported media properties but different SHA-256 checksums. Byte-for-byte equality was not demonstrated.
+
+### Limitations
+
+This experiment demonstrates application availability during a controlled single-broker outage. It does not establish abrupt crash tolerance, exactly-once processing or physical-host fault tolerance.
+
+The local kind cluster runs on a single physical host. The existing Kafka manifests also require the initialized cluster storage; portable fresh-cluster initialization remains future work.
+
+## Current status
+
+- End-to-end conversion verified in Docker Compose and Kubernetes.
+- Compose worker scaling from one to three containers verified.
+- Kubernetes batch test: all 18 jobs completed, Kafka lag returned to zero, and KEDA scaled from one to three workers and back to one.
+- Controlled Kafka pod replacement preserved the topic, test message and committed consumer offset. A new job was successfully converted and downloaded after restart.
+- REST API HPA scaled from one to three replicas and back to one in three tests. API replicas were observed on all three kind worker nodes while the FFmpeg worker remained at one replica.
+- API health probes and rolling update verified; no API container restarts were observed. Forced liveness-failure recovery remains untested.
+- Final preliminary HTTP test: 16 client threads for 120 seconds, GET `/openapi.json` through the Kubernetes Service, up to 200 requests per TCP connection. 694,592 successful requests and zero failures (approximately 5,788 requests/s). Earlier tests opening a new connection per request encountered client socket errors consistent with source-port exhaustion. These results are not a controlled throughput comparison or a video upload benchmark.
+
+- Traefik ingress, load balancing and API autoscaling verified through the NodePort.
+- Three-broker Kafka migration, controller failover, replicated messages and consumer offsets, and end-to-end video conversion during a controlled single-broker outage verified. All three brokers recovered and resynchronized.
+
+NFS and the single Traefik replica remain potential single points of failure. Kafka uses node-local storage, and all kind nodes share one physical host. Worker recovery during active conversions, abrupt broker crashes, permanent node/host failure and fresh Kafka cluster initialization remain unverified. The Docker Compose tests predate the latest producer acknowledgement change.
+
+External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup. Prometheus/Grafana monitoring, k6 testing, Chaos Mesh experiments and Kubespray deployment remain to be implemented or tested. Repeat scalability and fault-tolerance tests on the final VM cluster.
+
