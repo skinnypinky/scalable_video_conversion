@@ -208,3 +208,48 @@ done
 
 Kafka is still a single broker with node-local storage, and NFS is a single point of failure. Persistence does not provide high availability. Recovery during active conversions and permanent node failure remains unverified. External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup. Traefik, monitoring, k6, Chaos Mesh and Kubespray deployment remain to be implemented or tested. All kind nodes share one physical host; repeat scalability tests on the final VM cluster.
 
+## Traefik ingress
+
+Install Traefik using Helm:
+
+```bash
+helm repo add traefik https://traefik.github.io/charts
+helm repo update
+
+docker pull traefik:v3.7.20
+kind load docker-image traefik:v3.7.20 --name demo1
+
+helm upgrade --install traefik traefik/traefik \
+    --namespace traefik \
+    --create-namespace \
+    --version 42.4.3 \
+    -f k8s/helm/traefik-values.yaml \
+    --wait --timeout 3m
+
+kubectl apply -f k8s/rest-api-ingress.yaml
+```
+
+Access the REST API through Traefik:
+
+```bash
+NODE_IP=$(kubectl get node demo1-worker \
+    -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
+
+curl "http://$NODE_IP:30080/healthz"
+```
+
+Swagger UI is available at http://NODE_IP:30080/docs.
+
+Direct API port forwarding is no longer required when
+the NodePort is reachable.
+
+### Validation
+
+- End-to-end video conversion through Traefik.
+- Load balancing across three REST API replicas.
+- 567,632 successful HTTP requests over 120 seconds.
+- Zero failed requests with 16 concurrent clients.
+- Automatic scaling: 1 -> 2 -> 3 -> 2 -> 1 replicas.
+
+The current ingress uses one Traefik replica and HTTP
+without TLS or authentication for local development.
