@@ -399,3 +399,84 @@ Malformed Kafka messages, prolonged infrastructure failures
 and retry-counter recovery across worker restarts require
 additional testing. Orphan cleanup is performed when the
 corresponding job is redelivered.
+
+## Portable Kafka Deployment
+
+A reusable Kafka deployment is available in
+k8s/kafka-portable/ for fresh Kubernetes installations.
+
+### Installation
+
+Requirements:
+
+- At least three schedulable Kubernetes nodes.
+- A working default StorageClass.
+- Standard cluster.local Kubernetes DNS domain.
+- kubectl and Python 3.
+- Permissions to create resources and patch persistent volumes.
+
+For a fresh application namespace, run:
+
+    ./k8s/kafka-portable/install.sh video-conversion
+
+The installer automatically performs:
+
+- Namespace creation.
+- Unique Kafka cluster and controller ID generation.
+- Three-replica Kafka StatefulSet deployment.
+- Automatic KRaft quorum initialization.
+- Broker distribution using required pod anti-affinity.
+- Persistent volume provisioning.
+- Persistent volume reclaim policy configuration.
+- Storage formatting protection.
+- Automatic video-jobs topic creation.
+- Topic configuration verification.
+
+### Kafka configuration
+
+| Property | Value |
+|---|---|
+| Kafka version | 4.1.2 |
+| Brokers | 3 |
+| KRaft controllers | 3 |
+| Partitions | 12 |
+| Replication factor | 3 |
+| Minimum in-sync replicas | 2 |
+| Storage per broker | 5 GiB |
+| Internal bootstrap address | kafka:9092 |
+
+### Experimental validation
+
+| Experiment | Result |
+|---|---|
+| Fresh cluster initialization | Passed |
+| Automatic topic creation | Passed |
+| Full cluster shutdown and restart | Passed |
+| Cluster and topic identity persistence | Passed |
+| Message persistence | Passed |
+| Single-broker outage | Passed |
+| Message publication during outage | Passed |
+| Full replication recovery | Passed |
+| Installer repeatability | Passed |
+| Legacy cluster protection | Passed |
+| Completely fresh scripted installation | Passed |
+
+### Important notes
+
+The portable StatefulSet deployment is intended for fresh
+installations, not in-place migration of existing Kafka data.
+
+The installer refuses to overwrite the existing legacy Kafka
+deployments. Existing kind deployments can continue using
+their original Kafka manifests.
+
+Preserve the kafka-bootstrap ConfigMap together with the
+persistent volumes. Automatic storage formatting is disabled
+after successful initialization.
+
+Permanent disk loss and controller replacement require a
+separate recovery procedure.
+
+The deployment has been validated on kind. Storage provisioning,
+networking and application integration on Kubespray VMs remain
+to be verified.
