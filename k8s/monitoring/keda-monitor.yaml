@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: keda-prometheus-metrics
+  namespace: keda
+  labels:
+    app: keda-prometheus-metrics
+spec:
+  type: ClusterIP
+  selector:
+    app: keda-operator
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: 8080
+
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: keda-operator
+  namespace: keda
+  labels:
+    release: monitoring
+spec:
+  selector:
+    matchLabels:
+      app: keda-prometheus-metrics
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

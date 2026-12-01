@@ -480,3 +480,99 @@ separate recovery procedure.
 The deployment has been validated on kind. Storage provisioning,
 networking and application integration on Kubespray VMs remain
 to be verified.
+
+## Monitoring and Observability
+
+The application uses Prometheus and Grafana through the
+kube-prometheus-stack Helm chart.
+
+### Monitoring components
+
+- Prometheus: metric collection and storage.
+- Grafana: visualization and experiment dashboards.
+- kube-state-metrics: Kubernetes object and replica metrics.
+- Node Exporter: node resource metrics.
+- KEDA metrics: Kafka consumer lag.
+- Prometheus Python client: application-specific metrics.
+
+### Installation
+
+    helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+    helm repo update
+
+    helm upgrade --install monitoring \
+        prometheus-community/kube-prometheus-stack \
+        --namespace monitoring \
+        --create-namespace \
+        --version "$(cat k8s/helm/prometheus-version.txt)" \
+        -f k8s/helm/prometheus-values.yaml \
+        --wait --timeout 5m
+
+Enable KEDA operator metrics using the configuration in
+k8s/helm/keda-values.yaml.
+
+Apply the monitoring resources after installing the application:
+
+    kubectl apply -f k8s/monitoring/keda-monitor.yaml
+    kubectl -n video-conversion apply -f k8s/monitoring/rest-api-monitor.yaml
+    kubectl -n video-conversion apply -f k8s/monitoring/worker-monitor.yaml
+    kubectl apply -f k8s/monitoring/grafana-dashboard.yaml
+
+### Access
+
+Prometheus:
+
+    kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
+
+Grafana:
+
+    kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
+
+The dashboard is named Scalable Video Conversion.
+
+### Configuration
+
+- Helm chart version: 93.1.1.
+- Default scrape interval: 15 seconds.
+- Prometheus retention: 7 days, with a 4 GB retention size limit.
+- Prometheus persistent storage: 5 GiB.
+- Grafana persistent storage: 2 GiB.
+- Application metrics port: 9100.
+- KEDA Prometheus metrics port: 8080.
+- Project-specific Grafana dashboard: 12 panels.
+
+Both monitoring volumes were configured with the Retain reclaim
+policy in the kind test environment.
+
+### Experimental validation
+
+| Test | Result |
+|---|---|
+| Prometheus scrape targets | 27/27 healthy before scaling |
+| REST API request instrumentation | 50/50 successful test requests |
+| Successful conversion instrumentation | Passed |
+| Failed conversion instrumentation | Passed |
+| Bounded retry metrics | Three attempts recorded |
+| Kafka consumer lag monitoring | Passed |
+| Batch conversion experiment | 18/18 completed |
+| Failed jobs during batch | 0 |
+| Peak worker replicas | 3 |
+| Peak concurrent conversions | 3 |
+| Worker container restarts during batch | 0 |
+
+Grafana captured Kafka consumer lag, replica scaling, conversion
+throughput, processing duration, HTTP latency and resource usage.
+
+### Limitations
+
+Application metrics are process-local and may reset when pods restart.
+Prometheus counters are not a replacement for persistent job records.
+
+Monitoring storage uses local persistent volumes and is not replicated
+against physical node or disk failure.
+
+Inaccessible control-plane scrape endpoints are disabled in the kind
+configuration. These should be reconsidered for Kubespray.
+
+The batch conversion experiment validates observability and scaling.
+It is not a controlled performance benchmark.
