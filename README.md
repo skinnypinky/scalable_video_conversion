@@ -2,7 +2,7 @@
 
 Cloud Computing (5DV192) project by Linus Jonsson and Alexander Teglund.
 
-The REST API accepts MP4 uploads and submits jobs to Kafka. FFmpeg workers convert videos to WebM (VP9) and store results and JSON job statuses on a shared filesystem. Kubernetes workers scale automatically with KEDA based on Kafka consumer lag.
+The REST API accepts MP4 uploads and submits jobs to Kafka. FFmpeg workers convert videos to WebM (VP9) and store results and JSON job statuses on a shared filesystem. Kubernetes workers scale automatically with KEDA based on Kafka consumer lag, and the REST API scales independently using CPU-based HPA.
 
 ## Local development
 
@@ -130,6 +130,30 @@ kubectl get hpa -w
 
 KEDA scales FFmpeg workers between one and three replicas, targeting two outstanding Kafka jobs per replica. Monitor pods in another terminal with `kubectl get pods -l app=ffmpeg-worker -w`.
 
+### REST API autoscaling
+
+Install Metrics Server in the kind development cluster (first-time installation):
+
+```bash
+docker pull registry.k8s.io/metrics-server/metrics-server:v0.9.1
+kind load docker-image registry.k8s.io/metrics-server/metrics-server:v0.9.1 --name demo1
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.1/components.yaml
+kubectl patch deployment metrics-server -n kube-system --type=json \
+    -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"},{"op":"replace","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"IfNotPresent"}]'
+kubectl rollout status deployment/metrics-server -n kube-system --timeout=120s
+kubectl get apiservice v1beta1.metrics.k8s.io
+kubectl top nodes
+kubectl top pods
+kubectl apply -f k8s/rest-api-hpa.yaml
+kubectl get hpa
+```
+
+The insecure kubelet TLS flag is for local kind testing only; configure certificate validation for the final VM deployment. Do not append the same flag again if it is already configured.
+
+The API HPA scales from one to three replicas, targeting 60% of the `100m` CPU request (60m per replica). Kubernetes manages the replica count. Startup, readiness and liveness probes use `/healthz`, which checks HTTP responsiveness, not Kafka or NFS availability. Verify with `curl -fsS http://localhost:8001/healthz` while port forwarding is active.
+
+Monitor scaling using `kubectl get hpa -w` and `kubectl get pods -l app=rest-api -o wide -w`. For API-only load tests, send GET requests to `http://rest-api:8000/openapi.json` from inside the cluster using persistent HTTP connections, rather than port forwarding. The default HPA scale-down stabilization window is five minutes.
+
 ## Testing the API
 
 Place an MP4 at `tests/videos/input/input.mp4`, or generate one using FFmpeg:
@@ -161,6 +185,7 @@ ffprobe -hide_banner /tmp/converted.webm
 | POST | `/upload` | Submit a video |
 | GET | `/status/{job_id}` | Retrieve job status |
 | GET | `/get/{job_id}` | Download converted video |
+| GET | `/healthz` | HTTP health check |
 
 To test Kubernetes autoscaling, submit a batch with port forwarding active:
 
@@ -177,6 +202,9 @@ done
 - Compose worker scaling from one to three containers verified.
 - Kubernetes batch test: all 18 jobs completed, Kafka lag returned to zero, and KEDA scaled from one to three workers and back to one.
 - Controlled Kafka pod replacement preserved the topic, test message and committed consumer offset. A new job was successfully converted and downloaded after restart.
+- REST API HPA scaled from one to three replicas and back to one in three tests. API replicas were observed on all three kind worker nodes while the FFmpeg worker remained at one replica.
+- API health probes and rolling update verified; no API container restarts were observed. Forced liveness-failure recovery remains untested.
+- Final preliminary HTTP test: 16 client threads for 120 seconds, GET `/openapi.json` through the Kubernetes Service, up to 200 requests per TCP connection. 694,592 successful requests and zero failures (approximately 5,788 requests/s). Earlier tests opening a new connection per request encountered client socket errors consistent with source-port exhaustion. These results are not a controlled throughput comparison or a video upload benchmark.
 
-Kafka is still a single broker with node-local storage, and NFS is a single point of failure. Persistence does not provide high availability. Recovery during active conversions and permanent node failure remains unverified. External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup. REST API autoscaling, Traefik, monitoring, k6, Chaos Mesh and Kubespray deployment remain to be implemented or tested.
+Kafka is still a single broker with node-local storage, and NFS is a single point of failure. Persistence does not provide high availability. Recovery during active conversions and permanent node failure remains unverified. External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup. Traefik, monitoring, k6, Chaos Mesh and Kubespray deployment remain to be implemented or tested. All kind nodes share one physical host; repeat scalability tests on the final VM cluster.
 
