@@ -1,163 +1,160 @@
-Running locally
+# Scalable Video Conversion
 
-Requires Python 3, Docker and FFmpeg. Run all commands from the project root.
+Cloud Computing (5DV192) project by Linus Jonsson and Alexander Teglund.
 
-Set up the Python environment:
+The REST API accepts MP4 uploads and submits jobs to Kafka. FFmpeg workers convert videos to WebM (VP9) and store results and JSON job statuses on a shared filesystem. Kubernetes workers scale automatically with KEDA based on Kafka consumer lag.
 
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r worker/requirements.txt
+## Local development
 
-Generate a test video or place an existing MP4 in the input directory:
+Requires Docker and Docker Compose. Run commands from the project root.
 
+```bash
 mkdir -p tests/videos/{input,output,status}
+docker compose up -d --build
+docker compose ps -a
+```
 
-ffmpeg -f lavfi \
-    -i testsrc2=size=1280x720:rate=30 \
-    -t 10 \
-    -c:v libx264 \
-    -pix_fmt yuv420p \
-    tests/videos/input/input.mp4
+Compose starts Kafka 4.1.2, creates the `video-jobs` topic with 12 partitions, and starts the REST API and worker. The API is available at http://localhost:8000/docs. Kafka is available to host clients at `localhost:9092`.
 
-Start Kafka:
+Scale workers manually or stop the application:
 
-docker run -d --name kafka -p 9092:9092 apache/kafka:4.1.2
+```bash
+docker compose up -d --scale worker=3
+docker compose down
+```
 
-If the container already exists, use docker start kafka instead.
+Kafka data is kept in a named Docker volume, and video data in `tests/videos/`. Do not use `docker compose down -v` unless you intend to delete Kafka data. The optional `tests/producer.py` script submits jobs directly to Kafka; install `worker/requirements.txt` in a Python virtual environment to use it.
 
-Create the topic:
+## Kubernetes development
 
-docker exec kafka /opt/kafka/bin/kafka-topics.sh \
-    --create --if-not-exists \
-    --topic video-jobs \
-    --bootstrap-server localhost:9092 \
-    --partitions 12 \
-    --replication-factor 1
+Requires Docker, kind, kubectl and Helm. These instructions assume an existing kind cluster named `demo1` on a Debian host.
 
-Start a worker:
+### Host setup
 
-python worker/consumer.py
+Persist the inotify limits to avoid file-watcher failures when running multiple kind nodes:
 
-Submit a conversion job from another terminal:
+```bash
+sudo tee /etc/sysctl.d/99-kind-inotify.conf <<'SYSCTL'
+fs.inotify.max_user_instances = 1024
+fs.inotify.max_user_watches = 524288
+SYSCTL
+sudo sysctl -p /etc/sysctl.d/99-kind-inotify.conf
+```
 
-source .venv/bin/activate
-python tests/producer.py
+For a fresh NFS setup, install the server and create the shared directories:
 
-Multiple workers can be started in separate terminals. To submit multiple jobs:
+```bash
+sudo apt install nfs-kernel-server nfs-common
+sudo mkdir -p /srv/video-conversion/{input,output,status}
+sudo chown -R "$(id -u):$(id -g)" /srv/video-conversion
+docker network inspect kind \
+    --format '{{range .IPAM.Config}}{{println .Subnet .Gateway}}{{end}}'
+```
 
-for i in {1..12}; do
-    python tests/producer.py
+Our kind network uses `172.20.0.0/16` with gateway `172.20.0.1`. Adjust the subnet in the export and the server IP in `k8s/shared-storage.yaml` if your network differs. Assuming no existing NFSv4 root export, configure the dedicated export (if already configured, verify it instead):
+
+```bash
+sudo mkdir -p /etc/exports.d
+echo "/srv/video-conversion 172.20.0.0/16(rw,sync,fsid=0,no_subtree_check,all_squash,anonuid=$(id -u),anongid=$(id -g))" | \
+    sudo tee /etc/exports.d/video-conversion.exports
+sudo systemctl enable --now nfs-kernel-server
+sudo exportfs -rav
+sudo exportfs -v
+
+for node in $(kind get nodes --name demo1); do
+    docker exec "$node" sh -c \
+        'command -v mount.nfs || (apt-get update && apt-get install -y nfs-common)'
 done
+```
 
-Input videos, converted videos and job statuses are stored in:
+### Deploy the application
 
-tests/videos/
-├── input/
-├── output/
-└── status/
-
-Running the worker in Docker
-
-Build the worker image:
-
+```bash
 docker build -t video-worker:local ./worker
-
-With the local Kafka broker running, start the container instead of the local Python worker:
-
-docker run --rm \
-    --name video-worker \
-    --network host \
-    -v "$PWD/tests/videos:/app/tests/videos" \
-    video-worker:local
-
-Submit jobs using python tests/producer.py as before.
-
-The Kafka broker address can be configured through the KAFKA_BOOTSTRAP_SERVERS environment variable. Host networking is used for local development.
-
-Running on Kubernetes
-
-Requires a running Kubernetes cluster. The following instructions use a local kind cluster named demo1.
-
-Build and load the worker image:
-
-docker build -t video-worker:local ./worker
-kind load docker-image video-worker:local --name demo1
-
-Create the namespace and deploy the services:
+docker build -t video-conversion-api:local ./restservice
+docker pull apache/kafka:4.1.2
+kind load docker-image video-worker:local video-conversion-api:local apache/kafka:4.1.2 --name demo1
 
 kubectl config use-context kind-demo1
-kubectl create namespace video-conversion
+kubectl create namespace video-conversion --dry-run=client -o yaml | kubectl apply -f -
 kubectl config set-context --current --namespace=video-conversion
 
+kubectl apply -f k8s/kafka-storage.yaml
 kubectl apply -f k8s/kafka.yaml
-kubectl apply -f k8s/storage.yaml
+kubectl rollout status deployment/kafka --timeout=180s
+kubectl exec deployment/kafka -c kafka -- /opt/kafka/bin/kafka-topics.sh \
+    --bootstrap-server kafka:9092 --create --if-not-exists \
+    --topic video-jobs --partitions 12 --replication-factor 1
+
+kubectl apply -f k8s/shared-storage.yaml
 kubectl apply -f k8s/worker.yaml
-
-kubectl get pods
+kubectl apply -f k8s/rest-api-deployment.yaml
+kubectl apply -f k8s/rest-api-service.yaml
+kubectl get pods -o wide
 kubectl get pvc
-
-Skip namespace creation if it already exists.
-
-Once the pods are running, create the Kafka topic:
-
-kubectl exec deployment/kafka -- \
-    /opt/kafka/bin/kafka-topics.sh \
-    --create --if-not-exists \
-    --topic video-jobs \
-    --bootstrap-server kafka:9092 \
-    --partitions 12 \
-    --replication-factor 1
-
-Copy the test video into the worker's persistent volume:
-
-POD=$(kubectl get pods -l app=ffmpeg-worker \
-    -o jsonpath='{.items[0].metadata.name}')
-
-kubectl exec "$POD" -- mkdir -p \
-    /app/tests/videos/{input,output,status}
-
-kubectl cp tests/videos/input/input.mp4 \
-    "$POD:/app/tests/videos/input/input.mp4"
-
-Submit a conversion job:
-
-JOB_ID=$(cat /proc/sys/kernel/random/uuid)
-
-printf '{"job_id":"%s","input_path":"tests/videos/input/input.mp4","output_path":"tests/videos/output/%s.webm"}\n' \
-    "$JOB_ID" "$JOB_ID" | \
-    kubectl exec -i deployment/kafka -- \
-    /opt/kafka/bin/kafka-console-producer.sh \
-    --bootstrap-server kafka:9092 \
-    --topic video-jobs
-
-Monitor the worker:
-
-kubectl logs -f deployment/ffmpeg-worker
-
-Check job status from the terminal where JOB_ID was defined:
-
-kubectl exec deployment/ffmpeg-worker -- \
-    cat "/app/tests/videos/status/$JOB_ID.json"
-
-### Running the REST API
-
-Install the API dependencies in a separate virtual environment:
-
-```bash
-python3 -m venv restservice/.venv
-source restservice/.venv/bin/activate
-pip install -r restservice/requirements.txt
 ```
 
-With Kafka and a worker running, start the API from the project root:
+Kafka uses a dedicated 5 GiB ReadWriteOnce PVC with the kind `standard` StorageClass. The API and workers share an NFS ReadWriteMany PVC mounted at `/app/tests/videos`. Kafka advertises its fully qualified service hostname for access across namespaces.
+
+Expose the API in a separate terminal:
 
 ```bash
-KAFKA_BOOTSTRAP_SERVERS=localhost:9092 \
-    python -m uvicorn restservice.apiservice:app \
-    --host 0.0.0.0 --port 8000
+kubectl port-forward service/rest-api 8001:8000
 ```
 
-Available endpoints:
+API documentation: http://localhost:8001/docs.
+
+### Worker autoscaling
+
+Preload KEDA images into kind to avoid depending on registry access from the nodes during startup:
+
+```bash
+for component in keda keda-admission-webhooks keda-metrics-apiserver; do
+    docker pull "ghcr.io/kedacore/$component:2.21.1" && \
+    kind load docker-image "ghcr.io/kedacore/$component:2.21.1" --name demo1 || break
+done
+```
+
+Install KEDA after all three images load successfully:
+
+```bash
+helm repo add kedacore https://kedacore.github.io/charts
+helm repo update
+helm upgrade --install keda kedacore/keda \
+    --namespace keda --create-namespace --version 2.21.1 \
+    --set image.pullPolicy=IfNotPresent --wait
+kubectl apply -f k8s/keda.yaml
+kubectl get scaledobject
+kubectl get hpa -w
+```
+
+KEDA scales FFmpeg workers between one and three replicas, targeting two outstanding Kafka jobs per replica. Monitor pods in another terminal with `kubectl get pods -l app=ffmpeg-worker -w`.
+
+## Testing the API
+
+Place an MP4 at `tests/videos/input/input.mp4`, or generate one using FFmpeg:
+
+```bash
+mkdir -p tests/videos/input
+ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30 -t 10 \
+    -c:v libx264 -pix_fmt yuv420p tests/videos/input/input.mp4
+```
+
+Use port `8000` for Compose or `8001` for Kubernetes:
+
+```bash
+BASE_URL=http://localhost:8001
+JOB_ID=$(curl -fsS -F 'file=@tests/videos/input/input.mp4' "$BASE_URL/upload" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
+curl -fsS "$BASE_URL/status/$JOB_ID"
+```
+
+Once the job is `COMPLETED`, download the result from the same terminal:
+
+```bash
+curl -fsS -o /tmp/converted.webm "$BASE_URL/get/$JOB_ID"
+ffprobe -hide_banner /tmp/converted.webm
+```
 
 | Method | Endpoint | Description |
 |---|---|---|
@@ -165,6 +162,21 @@ Available endpoints:
 | GET | `/status/{job_id}` | Retrieve job status |
 | GET | `/get/{job_id}` | Download converted video |
 
-Interactive API documentation is available at http://localhost:8000/docs.
+To test Kubernetes autoscaling, submit a batch with port forwarding active:
 
-The complete upload, conversion, status retrieval and download pipeline has been tested successfully locally.
+```bash
+for i in {1..18}; do
+    curl -fsS -F 'file=@tests/videos/input/input.mp4' http://localhost:8001/upload
+    echo
+done
+```
+
+## Current status
+
+- End-to-end conversion verified in Docker Compose and Kubernetes.
+- Compose worker scaling from one to three containers verified.
+- Kubernetes batch test: all 18 jobs completed, Kafka lag returned to zero, and KEDA scaled from one to three workers and back to one.
+- Controlled Kafka pod replacement preserved the topic, test message and committed consumer offset. A new job was successfully converted and downloaded after restart.
+
+Kafka is still a single broker with node-local storage, and NFS is a single point of failure. Persistence does not provide high availability. Recovery during active conversions and permanent node failure remains unverified. External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup. REST API autoscaling, Traefik, monitoring, k6, Chaos Mesh and Kubespray deployment remain to be implemented or tested.
+
