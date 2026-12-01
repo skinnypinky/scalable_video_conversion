@@ -63,3 +63,15 @@ spec:
           persistentVolumeClaim:
             claimName: shared-video-storage
 
+apiVersion: v1
+kind: Service
+metadata:
+  name: rest-api
+spec:
+  selector:
+    app: rest-api
+  ports:
+    - protocol: TCP
+      port: 8000
+      targetPort: 8000
+  type: ClusterIP
