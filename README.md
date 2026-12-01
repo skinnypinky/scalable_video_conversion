@@ -336,3 +336,66 @@ NFS and the single Traefik replica remain potential single points of failure. Ka
 
 External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup. Prometheus/Grafana monitoring, k6 testing, Chaos Mesh experiments and Kubespray deployment remain to be implemented or tested. Repeat scalability and fault-tolerance tests on the final VM cluster.
 
+
+## Worker Fault Tolerance
+
+Workers implement at-least-once Kafka message processing
+with duplicate suppression and persistent job statuses.
+
+### Recovery mechanisms
+
+- Manual Kafka offset commits after terminal job status.
+- Atomic video publication using temporary files and os.replace().
+- Atomic JSON status updates on shared NFS storage.
+- Per-job filesystem locks to prevent concurrent processing.
+- Duplicate suppression for previously completed jobs.
+- Job-specific orphaned temporary file cleanup on redelivery.
+- SIGTERM handling for Kubernetes pod termination.
+- A maximum of three recorded FFmpeg conversion failures.
+- Persistent conversion failure counters.
+- Terminal FAILED status for exhausted conversion retries.
+
+### Experimental validation
+
+| Experiment | Result |
+|---|---|
+| Cross-node NFS locking | Passed |
+| Worker termination during conversion | Passed |
+| Job recovery on another Kubernetes node | Passed |
+| Abrupt container termination (exit code 137) | Passed |
+| Automatic container restart and job redelivery | Passed |
+| Incomplete video download prevention | Passed |
+| Duplicate job suppression | Passed |
+| Orphaned temporary file cleanup | Passed |
+| Invalid video with three failed attempts | Passed |
+| Subsequent valid conversion | Passed |
+
+Controlled worker termination and abrupt container termination
+were tested using a 30-second, 1280x720 MP4 input.
+
+The replacement worker completed the controlled termination
+test in 77.99 seconds and the abrupt crash test in 79.25 seconds.
+Both recovered videos were successfully downloaded and verified
+as 30-second VP9 WebM files.
+
+A duplicate Kafka message was also submitted. The worker skipped
+conversion, removed the abandoned temporary file and preserved
+the original output checksum and modification time.
+
+An intentionally invalid video reached FAILED after three
+conversion failures without restarting the worker. A subsequent
+valid video completed successfully in 22.27 seconds.
+
+### Limitations
+
+Recovery restarts conversion from the beginning rather than
+resuming from a checkpoint. Processing is not transactionally
+exactly-once.
+
+NFS remains a single point of failure. All kind nodes share
+one physical host.
+
+Malformed Kafka messages, prolonged infrastructure failures
+and retry-counter recovery across worker restarts require
+additional testing. Orphan cleanup is performed when the
+corresponding job is redelivered.
