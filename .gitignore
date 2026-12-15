@@ -16,3 +16,4 @@ commands
 # Generated data
 testdata/
 output/
+tests/chaos/results/
