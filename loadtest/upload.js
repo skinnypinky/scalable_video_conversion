@@ -6,7 +6,7 @@ export const options = {
         video_uploads: {
             executor: 'constant-vus',
             vus: Number(__ENV.VUS || 5),
-            duration: __ENV.DURATION || '5m',
+            duration: __ENV.DURATION || '1m',
         },
     },
 

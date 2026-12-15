@@ -1,0 +1,25 @@
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: kafka-broker-network-partition
+  namespace: chaos-mesh
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces:
+      - video-conversion
+    pods:
+      video-conversion:
+        - kafka-broker-1
+  direction: both
+  target:
+    mode: all
+    selector:
+      namespaces:
+        - video-conversion
+      pods:
+        video-conversion:
+          - kafka-broker-0
+          - kafka-broker-2
+  duration: "30s"
