@@ -12,7 +12,7 @@ spec:
   mountOptions:
     - nfsvers=4.1
   nfs:
-    server: 172.21.0.1
+    server: NFS_SERVER_PLACEHOLDER
     path: /
 
 ---
