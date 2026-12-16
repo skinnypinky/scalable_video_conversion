@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import os
 import re
 import subprocess
 import threading
@@ -28,7 +29,7 @@ JOB_TIMEOUT = 600
 WORKER_RECOVERY_TIMEOUT = 180
 KAFKA_MONITOR_INTERVAL = 8.0
 HTTP_TIMEOUT = 15
-BROKER_CLI_POD = "kafka-broker-0"
+BROKER_CLI_POD = os.getenv("BROKER_CLI_POD", "kafka-broker-0")
 KAFKA_GROUP = "ffmpeg-workers"
 WORKER_LABEL = "app=ffmpeg-worker"
 CHAOS_NAME = "worker-failure-under-load"
@@ -279,7 +280,7 @@ def verify_output(job_id: str) -> dict[str, Any]:
                     if not first:
                         first = chunk[:16]
                     size += len(chunk)
-            return {"valid": size > 0, "http_status": r.status_code,
+            return {"valid": size > 0 and first.startswith(b"\x1aE\xdf\xa3"), "http_status": r.status_code,
                     "size_bytes": size,
                     "webm_signature": first.startswith(b"\x1aE\xdf\xa3")}
     except Exception as exc:
@@ -333,6 +334,7 @@ def main() -> int:
     target_info = None
     replacement_ready = False
     chaos_recovered = False
+    chaos_apply_attempted = False
 
     try:
         baseline = [pod_info(p) for p in worker_pods()]
@@ -465,6 +467,7 @@ def main() -> int:
             target=target_job_log_monitor, name="target-job-log-monitor", daemon=True
         )
         job_log_thread.start()
+        chaos_apply_attempted = True
         apply_pod_chaos(target_info["name"])
         injected, state = wait_chaos("all_injected", 60)
         result["chaos"].update(injection_confirmed_at=now() if injected else None,
@@ -496,7 +499,7 @@ def main() -> int:
             # within the same second) to avoid rejecting the real replacement.
             injection_time = datetime.fromisoformat(
                 result["chaos"]["apply_started_at"]
-            )
+            ).replace(microsecond=0)
             replacement = next((p for p in current if p["ready"]
                                 and p["uid"] != target_info["uid"]
                                 and p.get("created_at")
@@ -647,13 +650,14 @@ def main() -> int:
             kafka_thread.join(timeout=5)
         if job_log_thread and job_log_thread.is_alive():
             job_log_thread.join(timeout=5)
-        cleanup = run(["kubectl", "delete", "podchaos", CHAOS_NAME, "-n",
-                       CHAOS_NAMESPACE, "--ignore-not-found=true",
-                       "--wait=true", "--timeout=60s"], timeout=75, check=False)
-        result["chaos_cleanup"] = {
-            "returncode": cleanup.returncode, "stdout": cleanup.stdout.strip()[:1000],
-            "stderr": cleanup.stderr.strip()[:1000], "completed_at": now(),
-        }
+        if chaos_apply_attempted:
+            cleanup = run(["kubectl", "delete", "podchaos", CHAOS_NAME, "-n",
+                           CHAOS_NAMESPACE, "--ignore-not-found=true",
+                           "--wait=true", "--timeout=60s"], timeout=75, check=False)
+            result["chaos_cleanup"] = {
+                "returncode": cleanup.returncode, "stdout": cleanup.stdout.strip()[:1000],
+                "stderr": cleanup.stderr.strip()[:1000], "completed_at": now(),
+            }
         result["finished_at"] = now()
         result["duration_seconds"] = round(time.monotonic() - started, 3)
         path = outdir / "result.json"
