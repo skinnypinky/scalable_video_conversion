@@ -1,7 +1,20 @@
-#!/bin/bash
-helm repo add chaos-mesh https://charts.chaos-mesh.org
-helm repo update
+#!/usr/bin/env bash
+set -euo pipefail
 
-helm install chaos-mesh chaos-mesh/chaos-mesh \
-  --namespace chaos-mesh \
-  --create-namespace
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+CHART_VERSION="$(cat "$ROOT_DIR/k8s/helm/chaos-mesh-version.txt")"
+
+echo "Kubernetes context: $(kubectl config current-context)"
+echo "Installing Chaos Mesh version: $CHART_VERSION"
+
+helm repo add chaos-mesh https://charts.chaos-mesh.org
+helm repo update chaos-mesh
+
+helm upgrade --install chaos-mesh chaos-mesh/chaos-mesh \
+    --namespace chaos-mesh \
+    --create-namespace \
+    --version "$CHART_VERSION" \
+    -f "$ROOT_DIR/k8s/helm/chaos-mesh-values.yaml" \
+    --wait \
+    --timeout 5m
