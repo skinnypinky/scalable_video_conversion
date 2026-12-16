@@ -14,7 +14,7 @@ const scenarios = {
         executor: 'constant-vus',
         vus: num('VUS', 2),
         duration: `${DURATION_MIN}m`,
-        gracefulStop: '2m',
+        gracefulStop: '5m',
         exec: 'run',
     },
 };
@@ -27,7 +27,7 @@ for (let t = WARMUP_MIN, i = 1; t <= DURATION_MIN - TAIL_MIN; t += BURST_EVERY_M
         iterations: BURST_JOBS,
         maxDuration: '20m',
         startTime: `${t}m`,
-        gracefulStop: '2m',
+        gracefulStop: '5m',
         exec: 'run',
     };
 }
@@ -35,6 +35,8 @@ for (let t = WARMUP_MIN, i = 1; t <= DURATION_MIN - TAIL_MIN; t += BURST_EVERY_M
 export const options = {
     scenarios,
     thresholds: {
+        jobs_completed: ['count>0'],
+        jobs_failed: ['count==0'],
         checks: ['rate>0.95'],
         http_req_failed: ['rate<0.01'],
         jobs_timed_out: ['count==0'],
