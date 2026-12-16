@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -61,7 +62,8 @@ LOG_MONITOR_INTERVAL = 3.0
 MAX_INFLIGHT_UPLOADS = 64         # must exceed (read timeout / upload interval) or hangs queue uploads
 API_LABEL = "app=rest-api"        # label of the REST API pods (override: --api-label)
 WORKER_LABEL = "app=ffmpeg-worker"
-BROKER_CLI_POD = "kafka-broker-0"
+BROKER_CLI_POD = os.getenv("BROKER_CLI_POD", "kafka-broker-0")
+KAFKA_POD_SELECTOR = os.getenv("KAFKA_POD_SELECTOR", "app=kafka-portable")
 KAFKA_GROUP = "ffmpeg-workers"
 KAFKA_BOOTSTRAP = "kafka:9092"
 CHAOS_NAME = "api-failure-under-load"
@@ -122,10 +124,10 @@ def pods_by_label(label: str) -> list[dict[str, Any]]:
 
 
 def snapshot_pods(api_label: str) -> dict[str, list[dict[str, Any]]]:
-    broker = kubectl_json(["get", "pod", BROKER_CLI_POD, "-n", K8S_NAMESPACE, "-o", "json"])
+    brokers = pods_by_label(KAFKA_POD_SELECTOR)
     return {"api": [pod_info(p) for p in pods_by_label(api_label)],
             "workers": [pod_info(p) for p in pods_by_label(WORKER_LABEL)],
-            "kafka": [pod_info(broker)]}
+            "kafka": [pod_info(p) for p in brokers]}
 
 
 def choose_video(value: str | None) -> Path:
@@ -186,7 +188,7 @@ def classify_outcome(http_status: int | None, job_id: str | None,
     if http_status == 202:
         return ("accepted", False) if job_id else ("accepted_without_id", True)
     if http_status in (502, 503, 504):
-        return "http_unavailable", False
+        return "http_unavailable", True
     if http_status is not None and 500 <= http_status < 600:
         return "server_error", True
     if http_status is not None and 400 <= http_status < 500:
@@ -276,10 +278,10 @@ class Uploader:
 
 # ---------------------------------------------------------------- API probe
 def probe_once() -> tuple[bool, str]:
-    """Reachable = the API answered with anything other than a 5xx."""
+    """Reachable = the API health endpoint returned HTTP 200."""
     try:
-        r = requests.get(f"{API_URL.rstrip('/')}/status/{uuid.uuid4()}", timeout=PROBE_TIMEOUT)
-        return r.status_code < 500, f"HTTP {r.status_code}"
+        r = requests.get(f"{API_URL.rstrip('/')}/healthz", timeout=PROBE_TIMEOUT)
+        return r.status_code == 200, f"HTTP {r.status_code}"
     except Exception as exc:  # noqa: BLE001
         return False, type(exc).__name__
 
@@ -344,7 +346,7 @@ def verify_output(job_id: str) -> dict[str, Any]:
                     if not first:
                         first = chunk[:16]
                     size += len(chunk)
-            return {"valid": size > 0, "http_status": r.status_code,
+            return {"valid": size > 0 and first.startswith(b"\x1aE\xdf\xa3"), "http_status": r.status_code,
                     "size_bytes": size,
                     "webm_signature": first.startswith(b"\x1aE\xdf\xa3")}
     except Exception as exc:  # noqa: BLE001
@@ -583,7 +585,20 @@ def analyse(*, uploads: list[dict[str, Any]], jobs: dict[str, dict[str, Any]],
     recon = reconcile_kafka(len(accepted), ambiguous, kafka.get("delta"))
     q5 = None if not api_recovered else (
         not missing and not nonterminal and not no_id
-        and recon["status"] != "LOST_SUBMISSIONS")
+        and len(jobs) == len(accepted)
+        and all(
+            s.get("latest_status") == "COMPLETED"
+            and s.get("final_lookup") == "OK"
+            and checks.get(j, {}).get("valid")
+            for j, s in jobs.items()
+        )
+        and recon["status"] in (
+            "EXACT_MATCH",
+            "AMBIGUOUS_UPLOADS_REACHED_KAFKA",
+            "SKIPPED"
+        ))
+    if q5 and recon["status"] == "SKIPPED":
+        q5 = None
     detail["Q5"] = {"accepted": len(accepted), "not_found_after_recovery": missing,
                     "nonterminal": nonterminal, "accepted_without_job_id": no_id,
                     "kafka_reconciliation": recon}
@@ -666,6 +681,7 @@ def main() -> int:
     outage_effective = True
     api_recovered = False
     chaos_recovered = False
+    chaos_apply_attempted = False
     uploader: Uploader | None = None
 
     def err(msg: str) -> None:
@@ -837,6 +853,7 @@ def main() -> int:
                 states_at_injection[s["latest_status"]] = states_at_injection.get(s["latest_status"], 0) + 1
         result["chaos"].update(target_api_pods=api_names, apply_started_at=now(),
                                job_states_at_injection=states_at_injection)
+        chaos_apply_attempted = True
         apply_pod_failure(api_names, args.outage_seconds)
         injected, state = wait_chaos("all_injected", CHAOS_TIMEOUT)
         result["chaos"].update(injection_status=state)
@@ -990,12 +1007,13 @@ def main() -> int:
         for t in threads:
             if t.is_alive():
                 t.join(timeout=5)
-        cleanup = run(["kubectl", "delete", "podchaos", CHAOS_NAME, "-n",
-                       CHAOS_NAMESPACE, "--ignore-not-found=true",
-                       "--wait=true", "--timeout=60s"], timeout=75, check=False)
-        result["chaos_cleanup"] = {
-            "returncode": cleanup.returncode, "stdout": cleanup.stdout.strip()[:1000],
-            "stderr": cleanup.stderr.strip()[:1000], "completed_at": now()}
+        if chaos_apply_attempted:
+            cleanup = run(["kubectl", "delete", "podchaos", CHAOS_NAME, "-n",
+                           CHAOS_NAMESPACE, "--ignore-not-found=true",
+                           "--wait=true", "--timeout=60s"], timeout=75, check=False)
+            result["chaos_cleanup"] = {
+                "returncode": cleanup.returncode, "stdout": cleanup.stdout.strip()[:1000],
+                "stderr": cleanup.stderr.strip()[:1000], "completed_at": now()}
         result["finished_at"] = now()
         result["duration_seconds"] = round(time.monotonic() - started, 3)
         path = outdir / "result.json"
