@@ -1,5 +1,11 @@
+import os
+
 # REST API configuration
-API_URL = "http://172.21.0.7:30001"
+API_URL = (
+    os.getenv("API_URL")
+    or os.getenv("BASE_URL")
+    or "http://localhost:8001"
+).rstrip("/")
 
 # Kubernetes configuration
 K8S_NAMESPACE = "video-conversion"

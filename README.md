@@ -58,7 +58,7 @@ docker network inspect kind \
     --format '{{range .IPAM.Config}}{{println .Subnet .Gateway}}{{end}}'
 ```
 
-Our kind network uses `172.20.0.0/16` with gateway `172.20.0.1`. Adjust the subnet in the export and the server IP in `k8s/shared-storage.yaml` if your network differs. Assuming no existing NFSv4 root export, configure the dedicated export (if already configured, verify it instead):
+Our kind network uses `172.20.0.0/16` with gateway `172.20.0.1`. Adjust the subnet in the export if your network differs. The NFS server address is supplied through the NFS_SERVER environment variable. Assuming no existing NFSv4 root export, configure the dedicated export (if already configured, verify it instead):
 
 ```bash
 sudo mkdir -p /etc/exports.d
@@ -135,13 +135,15 @@ See [Portable Kafka Deployment](#portable-kafka-deployment) for requirements and
 
 ### Deploy the API and workers (either Kafka option)
 
-Ensure that the shared NFS export and `k8s/shared-storage.yaml` match the target environment.
+Ensure that the shared NFS export matches the target environment. Set NFS_SERVER to the address reachable from the Kubernetes nodes. For kind, this is normally the IPv4 gateway of the kind Docker network. For Kubespray, use the address of the configured NFS server.
+
+The storage deployment script refuses to change the NFS server address of an existing persistent volume.
 
 ```bash
-kubectl apply -f k8s/shared-storage.yaml
+# Example for a kind network using gateway 172.20.0.1
+NFS_SERVER=172.20.0.1 ./k8s/apply-shared-storage.sh
 kubectl apply -f k8s/worker.yaml
 kubectl apply -f k8s/rest-api-deployment.yaml
-kubectl apply -f k8s/rest-api-service.yaml
 kubectl get pods -o wide
 kubectl get pvc
 ```
