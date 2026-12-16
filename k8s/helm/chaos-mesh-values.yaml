@@ -1,0 +1,13 @@
+chaosDaemon:
+  runtime: containerd
+  socketPath: /run/containerd/containerd.sock
+  imagePullPolicy: IfNotPresent
+
+controllerManager:
+  imagePullPolicy: IfNotPresent
+
+dashboard:
+  imagePullPolicy: IfNotPresent
+  securityMode: true
+  service:
+    type: ClusterIP
