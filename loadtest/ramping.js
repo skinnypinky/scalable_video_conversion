@@ -12,11 +12,14 @@ export const options = {
                 { duration: '2m', target: 15 },
                 { duration: '2m', target: 0 },
             ],
-            gracefulRampDown: '30s',
+            gracefulRampDown: '5m',
+            gracefulStop: '5m',
         },
     },
 
     thresholds: {
+        jobs_completed: ['count>0'],
+        jobs_failed: ['count==0'],
         checks: ['rate>0.95'],
         http_req_failed: ['rate<0.05'],
         jobs_timed_out: ['count==0'],

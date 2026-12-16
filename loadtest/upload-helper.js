@@ -19,6 +19,10 @@ export const jobsFailed = new Counter('jobs_failed');
 const video = open(VIDEO_PATH, 'b');
 
 export function runUpload() {
+    jobsCompleted.add(0);
+    jobsFailed.add(0);
+    jobsTimedOut.add(0);
+
     const endToEndStart = Date.now();
 
     // Upload video
@@ -62,7 +66,8 @@ export function runUpload() {
 
     while (Date.now() < deadline) {
         const statusResponse = http.get(
-            `${BASE_URL}/status/${jobId}`
+            `${BASE_URL}/status/${jobId}`,
+            { tags: { name: 'GET /status/:job_id' } }
         );
 
         if (statusResponse.status === 200) {
