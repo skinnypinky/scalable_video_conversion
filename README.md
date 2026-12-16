@@ -639,3 +639,91 @@ External registry DNS inside kind may require troubleshooting; preloaded images 
 
 Keep generated videos, local experimental measurements, screenshots, credentials and host-specific backups outside Git. Save experiment evidence separately for the final report.
 
+
+## Performance Testing with k6
+
+Performance tests are implemented in loadtest/ using k6.
+
+### Requirements
+
+- k6 (validated with version 2.4.0).
+- A running application accessible from the load generator.
+- Prometheus and Grafana for infrastructure measurements.
+
+### Running tests
+
+Set BASE_URL to the target API address.
+
+For Kubernetes, use the Traefik ingress address.
+For Docker Compose, use http://localhost:8000.
+
+    k6 run -e BASE_URL="$API_URL" -e VUS=5 -e DURATION=2m loadtest/upload.js
+    k6 run -e BASE_URL="$API_URL" loadtest/ramping.js
+    k6 run -e BASE_URL="$API_URL" loadtest/stress.js
+
+Additional scenarios include soak.js and soak-bursts.js.
+
+The tests use a closed workload model: each virtual user
+submits a video and polls its status until completion,
+failure or timeout before submitting another video.
+
+### Test workload
+
+- Input: loadtest/sample.mp4
+- Codec: H.264
+- Resolution: 640 x 360
+- Duration: 10 seconds
+- File size: 68,012 bytes
+- Output codec: VP9
+
+### Experimental results on kind
+
+Experiments conducted on December 16, 2026.
+
+| Experiment | Jobs | Jobs/min | Mean latency (s) | p95 latency (s) |
+|---|---:|---:|---:|---:|
+| Single-user smoke test | 5 | 14.74 | 4.07 | 4.10 |
+| Five-user baseline | 82 | 38.96 | 7.55 | 13.02 |
+| Ramping to 15 VUs | 302 | 37.48 | 12.25 | 35.17 |
+| Stress to 25 VUs | 605 | 40.27 | 22.65 | 54.19 |
+| One fixed worker | 66 | 19.02 | 29.46 | 32.17 |
+| Three fixed workers | 141 | 43.77 | 13.24 | 31.12 |
+
+Across these six experiments:
+
+- 1,201 successful video conversions.
+- 24,137 successful HTTP requests.
+- Zero failed jobs.
+- Zero timed-out jobs.
+- Zero interrupted iterations.
+- All configured k6 thresholds passed.
+
+### Controlled horizontal scaling comparison
+
+Both configurations used ten virtual users, the same input
+video and a three-minute load duration.
+
+Throughput includes the graceful termination period.
+
+| Metric | Result |
+|---|---:|
+| Throughput speedup | 2.30x |
+| Scaling efficiency | 76.7% |
+| Mean end-to-end latency reduction | 55.0% |
+
+Worker replica counts were controlled using KEDA minimum
+and maximum replica limits. The three-worker configuration
+was independently verified using historical Prometheus metrics.
+
+Normal autoscaling limits were restored after testing.
+
+### Limitations
+
+- One trial per controlled worker configuration.
+- All kind nodes share one physical host.
+- Closed-loop workloads do not impose a fixed arrival rate.
+- Different workload profiles are not controlled comparisons.
+- Long-duration soak and burst scenarios require further validation.
+- Results should be validated on the final Kubespray deployment.
+- Successful job completion does not independently verify every
+  output video's integrity.
