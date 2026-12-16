@@ -15,6 +15,7 @@ Run from the repository root:
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import threading
@@ -49,12 +50,11 @@ JOB_TIMEOUT = 600
 KAFKA_RECOVERY_TIMEOUT = 180
 BROKER_READY_TIMEOUT = 180
 
-BROKER_NAME = "kafka-broker-1"
-# Run Kafka inspection commands from a surviving broker, not the broker being killed.
-KAFKA_CLI_POD = "kafka-broker-0"
-BROKER_LABEL = "statefulset.kubernetes.io/pod-name"
-CHAOS_MANIFEST = Path("tests/chaos/manifests/kafka-broker-kill.yaml")
-VIDEO_FILE = Path(VIDEO_DIR) / "video.mp4"
+BROKER_SELECTOR = os.getenv("KAFKA_TARGET_SELECTOR",
+    "statefulset.kubernetes.io/pod-name=kafka-broker-1")
+KAFKA_CLI_POD = os.getenv("BROKER_CLI_POD", "kafka-broker-0")
+CHAOS_NAME = "kafka-broker-kill-" + uuid.uuid4().hex[:8]
+VIDEO_FILE = Path(os.getenv("CHAOS_VIDEO", str(Path(VIDEO_DIR) / "video.mp4")))
 
 TERMINAL_STATES = {"COMPLETED", "FAILED"}
 STOP_MONITORS = threading.Event()
@@ -74,10 +74,12 @@ def run_command(
     *,
     timeout: int = 20,
     check: bool = True,
+    input_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         command,
         capture_output=True,
+        input=input_text,
         text=True,
         timeout=timeout,
     )
@@ -98,9 +100,18 @@ def get_pod(name: str) -> dict[str, Any]:
     return kubectl_json("-n", K8S_NAMESPACE, "get", "pod", name)
 
 
-def pod_uid_and_ready(name: str) -> tuple[str | None, bool]:
+def target_pod_name() -> str:
+    items = kubectl_json("-n", K8S_NAMESPACE, "get", "pods",
+                         "-l", BROKER_SELECTOR)["items"]
+    live = [p for p in items if not p["metadata"].get("deletionTimestamp")]
+    if len(live) != 1:
+        raise RuntimeError(f"Expected one live broker for {BROKER_SELECTOR}")
+    return live[0]["metadata"]["name"]
+
+
+def pod_uid_and_ready(name: str | None = None) -> tuple[str | None, bool]:
     try:
-        pod = get_pod(name)
+        pod = get_pod(name or target_pod_name())
     except Exception:
         return None, False
 
@@ -118,7 +129,7 @@ def wait_for_chaos_injected(timeout: int = 60) -> tuple[bool, float | None]:
         result = run_command(
             [
                 "kubectl", "-n", CHAOS_NAMESPACE,
-                "get", "podchaos", "kafka-broker-kill", "-o", "json",
+                "get", "podchaos", CHAOS_NAME, "-o", "json",
             ],
             check=False,
         )
@@ -167,7 +178,11 @@ def parse_quorum(sample: dict[str, Any]) -> dict[str, Any]:
 
     voters_match = re.search(r"(?m)^\s*CurrentVoters:\s*(.+)$", output)
     voters_text = voters_match.group(1).strip() if voters_match else ""
-    voter_ids = [int(x) for x in re.findall(r"\b(?:id=)?(\d+)\b", voters_text)]
+    try:
+        voters = json.loads(voters_text)
+        voter_ids = [int(v["id"] if isinstance(v, dict) else v) for v in voters]
+    except (ValueError, TypeError, KeyError):
+        voter_ids = []
 
     # Kafka CLI versions may render CurrentVoters as either a list of objects
     # or a compact list. A successful command plus a known leader is the
@@ -210,12 +225,13 @@ def parse_partition_isr(sample: dict[str, Any]) -> dict[str, Any]:
             "isr": isr,
             "isr_count": len(isr),
             "has_leader": int(match.group("leader")) >= 0,
-            "full_isr": len(isr) == 3,
+            "full_isr": len(replicas) == 3 and len(set(isr)) == 3
+            and set(isr) == set(replicas) and int(match.group("leader")) in isr,
         }
 
     expected = set(range(KAFKA_PARTITIONS))
     observed = set(partitions)
-    all_partitions_present = expected.issubset(observed)
+    all_partitions_present = expected == observed
     full_isr = (
         sample["returncode"] == 0
         and all_partitions_present
@@ -257,6 +273,7 @@ def kafka_snapshot() -> dict[str, Any]:
 def monitor_kafka(result: dict[str, Any], start: float) -> None:
     while not STOP_MONITORS.is_set():
         sample_started = time.monotonic()
+        injection_confirmed = result.get("chaos_injection_confirmed_at") is not None
         try:
             snapshot = kafka_snapshot()
         except Exception as exc:
@@ -271,8 +288,6 @@ def monitor_kafka(result: dict[str, Any], start: float) -> None:
                 "elapsed_seconds": elapsed(start),
                 **snapshot,
             })
-
-            injection_confirmed = result.get("chaos_injection_confirmed_at") is not None
 
             # Quorum may remain available throughout a single-broker failure.
             # Record availability after injection, and only call it a recovery
@@ -425,7 +440,7 @@ def wait_for_broker_replacement(
 ) -> bool:
     deadline = time.monotonic() + BROKER_READY_TIMEOUT
     while time.monotonic() < deadline:
-        uid, ready = pod_uid_and_ready(BROKER_NAME)
+        uid, ready = pod_uid_and_ready()
         if uid and uid != original_uid and ready:
             result["broker_recovery"] = {
                 "replacement_uid": uid,
@@ -450,14 +465,14 @@ def wait_for_broker_replacement(
 def wait_for_kafka_recovery(result: dict[str, Any], timeout: int) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        with STATE_LOCK:
-            quorum_observed_healthy = (
-                result["recovery"]["quorum_available_after_injection_at"] is not None
-            )
-            isr_ok = result["recovery"]["full_isr_observed_after_injection_at"] is not None
-        if quorum_observed_healthy and isr_ok:
-            return True
-        time.sleep(POLL_INTERVAL)
+        try:
+            snapshot = kafka_snapshot()
+            result["post_replacement_kafka"] = snapshot
+            if snapshot["quorum"]["available"] and snapshot["isr"]["full_isr"]:
+                return True
+        except Exception as exc:
+            result["post_replacement_kafka_error"] = repr(exc)
+        time.sleep(2)
     return False
 
 
@@ -476,19 +491,9 @@ def wait_for_jobs(
 
 
 def cleanup_chaos(result: dict[str, Any]) -> bool:
-    # Delete even if kubectl apply returned an error after creating the object.
-    check = run_command(
-        ["kubectl", "-n", CHAOS_NAMESPACE, "get", "podchaos",
-         "kafka-broker-kill"],
-        check=False,
-    )
-    if check.returncode != 0:
-        result["cleanup"] = {"attempted": False, "success": True, "detail": "resource absent"}
-        return True
-
     deleted = run_command(
         ["kubectl", "-n", CHAOS_NAMESPACE, "delete", "podchaos",
-         "kafka-broker-kill", "--wait=true", "--timeout=120s"],
+         CHAOS_NAME, "--ignore-not-found=true", "--wait=true", "--timeout=120s"],
         timeout=130,
         check=False,
     )
@@ -506,6 +511,10 @@ def main() -> int:
     if not VIDEO_FILE.is_file():
         raise FileNotFoundError(f"Video file not found: {VIDEO_FILE}")
 
+    target_name = target_pod_name()
+    if target_name == KAFKA_CLI_POD or not pod_uid_and_ready(KAFKA_CLI_POD)[1]:
+        raise RuntimeError("Inspection broker must be Ready and distinct from target")
+
     results_root = Path(RESULTS_DIR)
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_dir = results_root / f"kafka_broker_failure_under_load_{run_id}"
@@ -516,7 +525,10 @@ def main() -> int:
         "run_id": run_id,
         "started_at": now(),
         "api_url": API_URL,
-        "broker": BROKER_NAME,
+        "broker": target_name,
+        "broker_selector": BROKER_SELECTOR,
+        "inspection_broker": KAFKA_CLI_POD,
+        "chaos_name": CHAOS_NAME,
         "topic": KAFKA_TOPIC,
         "video": str(VIDEO_FILE),
         "settings": {
@@ -545,13 +557,13 @@ def main() -> int:
     }
     accepted_jobs: dict[str, dict[str, Any]] = {}
     start = time.monotonic()
-    original_uid, original_ready = pod_uid_and_ready(BROKER_NAME)
+    original_uid, original_ready = pod_uid_and_ready(target_name)
     result["baseline_broker"] = {
         "uid": original_uid,
         "ready": original_ready,
     }
     if not original_uid or not original_ready:
-        raise RuntimeError(f"Baseline broker {BROKER_NAME} is not Ready")
+        raise RuntimeError(f"Baseline broker {target_name} is not Ready")
 
     # Baseline Kafka health snapshot before injecting the fault.
     try:
@@ -586,11 +598,27 @@ def main() -> int:
                 if index < JOBS_BEFORE_FAILURE:
                     time.sleep(UPLOAD_INTERVAL)
 
+            if len(accepted_jobs) != JOBS_BEFORE_FAILURE:
+                raise RuntimeError("Initial uploads were not all acknowledged")
+            if pod_uid_and_ready(target_name) != (original_uid, True):
+                raise RuntimeError("Target broker changed before injection")
+            manifest = {
+                "apiVersion": "chaos-mesh.org/v1alpha1",
+                "kind": "PodChaos",
+                "metadata": {"name": CHAOS_NAME, "namespace": CHAOS_NAMESPACE},
+                "spec": {
+                    "action": "pod-kill", "mode": "one",
+                    "selector": {
+                        "namespaces": [K8S_NAMESPACE],
+                        "pods": {K8S_NAMESPACE: [target_name]},
+                    },
+                },
+            }
+            result["chaos_manifest"] = manifest
             result["chaos_apply_started_at"] = now()
             chaos_apply_attempted = True
-            applied = run_command([
-                "kubectl", "apply", "-f", str(CHAOS_MANIFEST),
-            ], check=False)
+            applied = run_command(["kubectl", "create", "-f", "-"],
+                                  input_text=json.dumps(manifest), check=False)
             result["chaos_apply"] = {
                 "returncode": applied.returncode,
                 "stdout": applied.stdout.strip(),
@@ -615,7 +643,7 @@ def main() -> int:
         broker_replaced = wait_for_broker_replacement(original_uid, result, start)
         result["broker_replacement_detected"] = broker_replaced
 
-        kafka_recovered = wait_for_kafka_recovery(result, KAFKA_RECOVERY_TIMEOUT)
+        kafka_recovered = broker_replaced and wait_for_kafka_recovery(result, KAFKA_RECOVERY_TIMEOUT)
         result["kafka_recovery_confirmed"] = kafka_recovered
         result["quorum_remained_available"] = (
             result["recovery"]["quorum_degraded_observed_at"] is None
@@ -633,7 +661,7 @@ def main() -> int:
         STOP_MONITORS.set()
         kafka_thread.join(timeout=10)
         jobs_thread.join(timeout=10)
-        cleanup_success = cleanup_chaos(result)
+        cleanup_success = cleanup_chaos(result) if chaos_apply_attempted else True
         result["cleanup"]["completed_at"] = now()
 
     with STATE_LOCK:
