@@ -4,14 +4,16 @@
 Run from the repository root:
   python -m tests.chaos.runner.run_kafka_network_partition_under_load
 
-The experiment isolates kafka-broker-1 from kafka-broker-0 and kafka-broker-2
-for 30 seconds. It does not kill any broker or partition workers from Kafka.
+By default the experiment isolates kafka-broker-1 from kafka-broker-0 and
+kafka-broker-2 for 30 seconds. Environment selectors support other layouts.
+It does not intentionally kill brokers or partition workers from Kafka.
 """
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
 import json
+import os
 import subprocess
 import threading
 import time
@@ -22,11 +24,16 @@ from typing import Any
 
 import requests
 from tests.config import API_URL, CHAOS_NAMESPACE, K8S_NAMESPACE, RESULTS_DIR, VIDEO_DIR
+from tests.chaos.runner.run_kafka_broker_failure_under_load import (
+    parse_quorum, parse_partition_isr,
+)
 
 EXPERIMENT = "kafka-network-partition-under-load"
-CHAOS_NAME = "kafka-broker-network-partition"
-BROKER_NAMES = ["kafka-broker-0", "kafka-broker-1", "kafka-broker-2"]
-ISOLATED_BROKER = "kafka-broker-1"
+CHAOS_NAME = "kafka-broker-network-partition-" + uuid.uuid4().hex[:8]
+BROKER_SELECTOR = os.getenv("KAFKA_POD_SELECTOR", "app=kafka-portable")
+TARGET_SELECTOR = os.getenv("KAFKA_TARGET_SELECTOR",
+                            "statefulset.kubernetes.io/pod-name=kafka-broker-1")
+KAFKA_CLI_POD = os.getenv("BROKER_CLI_POD", "kafka-broker-0")
 KAFKA_GROUP = "ffmpeg-workers"
 KAFKA_TOPIC = "video-jobs"
 WORKER_LABEL = "app=ffmpeg-worker"
@@ -59,13 +66,35 @@ def pod_info(pod: dict[str, Any]) -> dict[str, Any]:
     return {"name": md.get("name"), "uid": md.get("uid"),
             "phase": st.get("phase"), "ready": ready,
             "node": pod.get("spec", {}).get("nodeName"),
-            "created_at": md.get("creationTimestamp")}
+            "created_at": md.get("creationTimestamp"),
+            "container_restarts": {c["name"]: c.get("restartCount", 0)
+                                   for c in st.get("containerStatuses", [])}}
 
 
 def broker_pods() -> list[dict[str, Any]]:
     data = kubectl_json(["get", "pods", "-n", K8S_NAMESPACE,
-                         "-l", "app=kafka-portable", "-o", "json"])
+                         "-l", BROKER_SELECTOR, "-o", "json"])
     return data.get("items", [])
+
+
+def broker_topology() -> tuple[list[dict[str, Any]], str, list[str]]:
+    brokers = [pod_info(p) for p in broker_pods()
+               if not p["metadata"].get("deletionTimestamp")]
+    targets = kubectl_json(["get", "pods", "-n", K8S_NAMESPACE,
+                            "-l", TARGET_SELECTOR, "-o", "json"])["items"]
+    names = {p["name"] for p in brokers}
+    selected = [p["metadata"]["name"] for p in targets
+                if not p["metadata"].get("deletionTimestamp")]
+    if len(brokers) != 3 or not all(p["ready"] and p["phase"] == "Running"
+                                    for p in brokers):
+        raise RuntimeError("Expected exactly three Ready Kafka brokers")
+    if len(selected) != 1 or selected[0] not in names:
+        raise RuntimeError("Target selector must identify exactly one of the brokers")
+    isolated = selected[0]
+    peers = sorted(names - {isolated})
+    if KAFKA_CLI_POD not in peers:
+        raise RuntimeError("Inspection broker must be a surviving peer")
+    return brokers, isolated, peers
 
 
 def worker_pods() -> list[dict[str, Any]]:
@@ -137,17 +166,16 @@ def verify_output(job_id: str) -> dict[str, Any]:
                     if not first:
                         first = chunk[:16]
                     size += len(chunk)
-            return {"valid": size > 0,
+            return {"valid": size > 0 and first.startswith(b"\x1aE\xdf\xa3"),
                     "webm_signature": first.startswith(b"\x1aE\xdf\xa3"),
                     "size_bytes": size, "http_status": r.status_code}
     except Exception as exc:
         return {"valid": False, "error": repr(exc)}
 
 
-def apply_network_chaos(duration: str) -> dict[str, Any]:
-    # Partition only broker-1 from brokers 0 and 2. Worker-to-broker traffic
-    # is intentionally not selected, so this tests inter-broker isolation.
-    manifest = {
+def network_manifest(duration: str, isolated: str, peers: list[str]) -> dict[str, Any]:
+    # Only inter-broker traffic is selected.
+    return {
         "apiVersion": "chaos-mesh.org/v1alpha1",
         "kind": "NetworkChaos",
         "metadata": {"name": CHAOS_NAME, "namespace": CHAOS_NAMESPACE},
@@ -156,21 +184,19 @@ def apply_network_chaos(duration: str) -> dict[str, Any]:
             "mode": "all",
             "selector": {
                 "namespaces": [K8S_NAMESPACE],
-                "pods": {K8S_NAMESPACE: [ISOLATED_BROKER]},
+                "pods": {K8S_NAMESPACE: [isolated]},
             },
             "direction": "both",
             "target": {
                 "mode": "all",
                 "selector": {
                     "namespaces": [K8S_NAMESPACE],
-                    "pods": {K8S_NAMESPACE: ["kafka-broker-0", "kafka-broker-2"]},
+                    "pods": {K8S_NAMESPACE: peers},
                 },
             },
             "duration": duration,
         },
     }
-    run(["kubectl", "apply", "-f", "-"], input_text=json.dumps(manifest))
-    return manifest
 
 
 def chaos_state() -> dict[str, Any]:
@@ -212,12 +238,32 @@ def kafka_snapshot() -> dict[str, Any]:
     }
     sample: dict[str, Any] = {"observed_at": now()}
     for key, command in commands.items():
-        p = run(["kubectl", "exec", "-n", K8S_NAMESPACE, "kafka-broker-0", "-c", "kafka",
+        command_started = time.monotonic()
+        p = run(["kubectl", "exec", "-n", K8S_NAMESPACE, KAFKA_CLI_POD, "-c", "kafka",
                  "--", *command], timeout=20, check=False)
         sample[key] = {"returncode": p.returncode,
-                       "output": p.stdout.strip()[:5000],
-                       "error": p.stderr.strip()[:500]}
+                       "output": p.stdout.strip(),
+                       "error": p.stderr.strip(),
+                       "observed_at": now(),
+                       "duration_seconds": round(time.monotonic() - command_started, 3)}
     return sample
+
+
+def parsed_health(sample: dict[str, Any]) -> dict[str, Any]:
+    def adapt(key: str) -> dict[str, Any]:
+        item = sample[key]
+        return {"returncode": item["returncode"], "stdout": item["output"],
+                "stderr": item["error"], "timestamp": item["observed_at"],
+                "duration_seconds": item["duration_seconds"]}
+    quorum = parse_quorum(adapt("quorum"))
+    isr = parse_partition_isr(adapt("topic"))
+    return {"quorum": quorum, "isr": isr,
+            "healthy": quorum["available"] and quorum["voter_count"] == 3
+                       and isr["full_isr"]}
+
+
+def broker_signature(brokers: list[dict[str, Any]]) -> dict[str, Any]:
+    return {p["name"]: (p["uid"], p["container_restarts"]) for p in brokers}
 
 
 def main() -> int:
@@ -233,6 +279,7 @@ def main() -> int:
     if args.jobs < 2 or not 1 <= args.before_partition < args.jobs:
         parser.error("--jobs must be >= 2 and --before-partition between 1 and jobs-1")
 
+    started = time.monotonic()
     video = choose_video(args.video)
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
     outdir = Path(RESULTS_DIR) / f"{EXPERIMENT}-{run_id}"
@@ -244,8 +291,9 @@ def main() -> int:
                           "upload_interval_seconds": args.upload_interval,
                           "partition_duration": args.partition_duration,
                           "job_timeout_seconds": args.job_timeout,
-                          "isolated_broker": ISOLATED_BROKER,
-                          "partitioned_from": ["kafka-broker-0", "kafka-broker-2"]},
+                          "broker_selector": BROKER_SELECTOR,
+                          "target_selector": TARGET_SELECTOR,
+                          "inspection_broker": KAFKA_CLI_POD},
         "baseline_brokers": [], "baseline_workers": [], "uploads": [],
         "job_observations": {}, "kafka_observations": [], "worker_events": [],
         "broker_events": [], "chaos": {}, "result": "NOT_RUN",
@@ -257,15 +305,14 @@ def main() -> int:
     monitor_threads: list[threading.Thread] = []
     chaos_applied = False
     try:
-        baseline_brokers = [pod_info(p) for p in broker_pods()]
+        baseline_brokers, isolated, peers = broker_topology()
+        result["configuration"].update(isolated_broker=isolated, partitioned_from=peers)
         baseline_workers = [pod_info(p) for p in worker_pods()]
         result["baseline_brokers"] = baseline_brokers
         result["baseline_workers"] = baseline_workers
-        broker_names = {p["name"] for p in baseline_brokers}
-        if not set(BROKER_NAMES).issubset(broker_names):
-            raise RuntimeError(f"Expected brokers {BROKER_NAMES}; found {sorted(broker_names)}")
-        if not all(p["ready"] for p in baseline_brokers if p["name"] in BROKER_NAMES):
-            raise RuntimeError("All three Kafka brokers must be Ready before the experiment.")
+        result["baseline_kafka"] = parsed_health(kafka_snapshot())
+        if not result["baseline_kafka"]["healthy"]:
+            raise RuntimeError("Kafka baseline quorum/ISR is not healthy")
         if not any(p["ready"] for p in baseline_workers):
             raise RuntimeError("No Ready ffmpeg-worker pod at experiment start.")
         existing = run(["kubectl", "get", "networkchaos", CHAOS_NAME,
@@ -343,8 +390,8 @@ def main() -> int:
             submit_one(sequence)
             if sequence < args.before_partition:
                 time.sleep(args.upload_interval)
-        if not jobs:
-            raise RuntimeError("No jobs were accepted before network partition.")
+        if len(jobs) != args.before_partition:
+            raise RuntimeError("Not all initial uploads were acknowledged")
         # Wait until at least one pre-partition job is actively processing.
         deadline = time.monotonic() + 180
         active_job = None
@@ -359,9 +406,14 @@ def main() -> int:
             raise RuntimeError("No job reached PROCESSING before partition; no fault injected.")
         result["chaos"].update(active_job_id=active_job, apply_started_at=now())
 
-        manifest = apply_network_chaos(args.partition_duration)
-        chaos_applied = True
+        current, current_target, current_peers = broker_topology()
+        if (broker_signature(current) != broker_signature(baseline_brokers)
+                or current_target != isolated or current_peers != peers):
+            raise RuntimeError("Broker topology changed before injection")
+        manifest = network_manifest(args.partition_duration, isolated, peers)
         result["chaos"]["manifest"] = manifest
+        chaos_applied = True
+        run(["kubectl", "create", "-f", "-"], input_text=json.dumps(manifest))
         injected, injection_state = wait_chaos("all_injected", 60)
         result["chaos"].update(injection_confirmed=injected,
                                injection_confirmed_at=now() if injected else None,
@@ -374,8 +426,8 @@ def main() -> int:
             if sequence < args.jobs:
                 time.sleep(args.upload_interval)
 
-        # Wait for the timed partition to recover; record but do not require
-        # AllRecovered because application recovery is independently measured.
+        # Require the timed partition to report recovery, independently of
+        # application completion and the final Kafka health check.
         recovered, recovery_state = wait_chaos("all_recovered", args.recovery_timeout)
         result["chaos"].update(recovery_confirmed=recovered,
                                recovery_status=recovery_state)
@@ -386,13 +438,15 @@ def main() -> int:
                 states = list(jobs.values())
             accepted_count = sum(1 for u in result["uploads"] if u.get("accepted"))
             terminal = sum(s.get("latest_status") in ("COMPLETED", "FAILED") for s in states)
-            if len(states) == accepted_count == args.jobs and terminal == accepted_count:
+            if len(states) == accepted_count and terminal == accepted_count:
                 break
             time.sleep(0.5)
 
         stop.set()
         for thread in monitor_threads:
-            thread.join(timeout=15)
+            thread.join(timeout=75)
+        if any(thread.is_alive() for thread in monitor_threads):
+            raise RuntimeError("Monitor did not stop before final checks")
 
         # Final status refresh avoids relying solely on the last monitor cycle.
         with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
@@ -432,12 +486,13 @@ def main() -> int:
         all_brokers_ready = (len(final_brokers) == 3 and
                              all(p["ready"] and p["phase"] == "Running"
                                  for p in final_brokers))
+        brokers_unchanged = broker_signature(final_brokers) == broker_signature(baseline_brokers)
         workload_ok = (accepted == args.jobs and len(jobs) == accepted
                        and len(completed_ids) == accepted and failed == 0
                        and nonterminal == 0 and valid_outputs == accepted
                        and all_brokers_ready)
-        # Kafka health is diagnostic: CLI sampling may fail transiently during
-        # leader changes. Workload correctness is the primary pass criterion.
+        # Intermediate CLI samples are diagnostic. Final health is checked
+        # after cleanup; recovery and workload correctness are required.
         result["summary"] = {
             "submitted": len(result["uploads"]), "accepted": accepted,
             "upload_failures": len(result["uploads"]) - accepted,
@@ -448,23 +503,16 @@ def main() -> int:
             "quorum_command_failures": quorum_failures,
             "topic_description_successes": topic_successes,
             "all_brokers_ready_at_end": all_brokers_ready,
+            "brokers_unchanged_at_end": brokers_unchanged,
             "chaos_injection_confirmed": injected,
             "chaos_recovery_confirmed": recovered,
             "monitor_errors_count": len(errors),
         }
-        if not workload_ok or not injected:
+        if not workload_ok or not injected or not recovered or not brokers_unchanged:
             result["result"] = "FAILED"
         else:
             result["result"] = "PASSED"
         result["monitor_errors"] = errors[:100]
-        result["finished_at"] = now()
-        result["duration_seconds"] = round(time.monotonic() - started, 2)
-        (outdir / "result.json").write_text(json.dumps(result, indent=2))
-        print(json.dumps({"experiment": EXPERIMENT, "result": result["result"],
-                          "result_file": str(outdir / "result.json"),
-                          "summary": result["summary"]}, indent=2))
-        return 0 if result["result"] == "PASSED" else 1
-
     except Exception as exc:
         stop.set()
         for thread in monitor_threads:
@@ -473,17 +521,63 @@ def main() -> int:
         result["error"] = repr(exc)
         result["job_observations"] = jobs
         result["monitor_errors"] = errors[:100]
-        result["finished_at"] = now()
-        result["duration_seconds"] = round(time.monotonic() - started, 2)
-        (outdir / "result.json").write_text(json.dumps(result, indent=2))
-        print(json.dumps({"experiment": EXPERIMENT, "result": "ERROR",
-                          "error": repr(exc), "result_file": str(outdir / "result.json")}, indent=2))
-        return 2
     finally:
         stop.set()
         if chaos_applied:
-            run(["kubectl", "delete", "networkchaos", CHAOS_NAME,
-                 "-n", CHAOS_NAMESPACE, "--wait=true", "--timeout=60s"], check=False)
+            try:
+                deleted = run(["kubectl", "delete", "networkchaos", CHAOS_NAME,
+                               "-n", CHAOS_NAMESPACE, "--ignore-not-found=true",
+                               "--wait=true", "--timeout=60s"],
+                              timeout=75, check=False)
+                result["cleanup"] = {"success": deleted.returncode == 0,
+                                     "stdout": deleted.stdout.strip(),
+                                     "stderr": deleted.stderr.strip()}
+            except Exception as exc:
+                result["cleanup"] = {"success": False, "error": repr(exc)}
+        else:
+            result["cleanup"] = {"attempted": False}
+    # Collect final diagnostics regardless of experiment outcome.
+    diagnostic_errors = []
+
+    if not result["cleanup"].get("success"):
+        if result["cleanup"].get("attempted") is not False:
+            diagnostic_errors.append("NetworkChaos cleanup failed")
+
+    try:
+        result["final_kafka"] = parsed_health(kafka_snapshot())
+        if not result["final_kafka"]["healthy"]:
+            diagnostic_errors.append("Final Kafka health check failed")
+    except Exception as exc:
+        diagnostic_errors.append(f"Final Kafka diagnostics: {exc!r}")
+
+    try:
+        final, _, _ = broker_topology()
+        result["final_brokers"] = final
+
+        baseline = locals().get("baseline_brokers")
+        if baseline is not None:
+            if broker_signature(final) != broker_signature(baseline):
+                diagnostic_errors.append("Broker continuity check failed")
+    except Exception as exc:
+        diagnostic_errors.append(f"Final broker diagnostics: {exc!r}")
+
+    result["final_diagnostic_errors"] = diagnostic_errors
+
+    # Final diagnostics may invalidate a successful experiment,
+    # but must never overwrite an existing failure or error.
+    if result["result"] == "PASSED" and diagnostic_errors:
+        result["result"] = "FAILED"
+        result["error"] = "; ".join(diagnostic_errors)
+
+    result["finished_at"] = now()
+    result["duration_seconds"] = round(time.monotonic() - started, 2)
+    (outdir / "result.json").write_text(json.dumps(result, indent=2))
+    print(json.dumps({"experiment": EXPERIMENT, "result": result["result"],
+                      "result_file": str(outdir / "result.json"),
+                      "summary": result.get("summary", {}),
+                      "cleanup": result["cleanup"],
+                      "error": result.get("error")}, indent=2))
+    return {"PASSED": 0, "FAILED": 1, "ERROR": 2}.get(result["result"], 2)
 
 
 if __name__ == "__main__":
