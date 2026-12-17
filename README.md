@@ -607,9 +607,162 @@ configuration. These should be reconsidered for Kubespray.
 The batch conversion experiment validates observability and scaling.
 It is not a controlled performance benchmark.
 
+## Chaos Mesh Evaluation
+
+Fault-injection experiments were conducted on kind on
+December 16–17, 2026.
+
+### Installation
+
+    helm repo add chaos-mesh https://charts.chaos-mesh.org
+    helm repo update
+
+    helm upgrade --install chaos-mesh chaos-mesh/chaos-mesh \
+        --namespace chaos-mesh \
+        --create-namespace \
+        --version "$(cat k8s/helm/chaos-mesh-version.txt)" \
+        -f k8s/helm/chaos-mesh-values.yaml \
+        --wait --timeout 5m
+
+The pinned Chaos Mesh configuration uses containerd and
+the socket at /run/containerd/containerd.sock.
+
+### Experiment runners
+
+The experiment runners are located in tests/chaos/runner/.
+Run them from the repository root with the appropriate
+Python dependencies installed and API_URL configured.
+
+Kafka selectors must match the active deployment architecture.
+
+Legacy Kafka deployment:
+
+    export KAFKA_POD_SELECTOR="kafka-cluster=video-conversion"
+
+Portable Kafka deployment:
+
+    export KAFKA_POD_SELECTOR="app=kafka-portable"
+
+Broker-specific experiments also support explicit target
+selectors and inspection broker names through environment
+variables. Inspect the runner configuration before execution.
+
+Use a dedicated test environment. Verify cluster health and
+the absence of existing chaos experiments before injecting
+faults. Never run these experiments against an unintended
+Kubernetes context.
+
+### Experimental results
+
+| Experiment | Outcome | Main observation |
+|---|---|---|
+| Worker failure under load | Application passed | 20/20 accepted jobs completed; redelivery confirmed |
+| REST API failure under load | Passed | 12/12 acknowledged jobs completed |
+| Kafka broker failure under load | Passed | 20/20 jobs completed; controller and replication recovered |
+| Kafka broker network partition | Failed strict acceptance criterion | 19 acknowledged jobs completed; one upload timed out |
+| Worker-Kafka latency baseline | Passed | 10/10 jobs completed |
+| Worker-Kafka latency injection | Passed | 10/10 jobs completed |
+
+### Worker failure
+
+Worker replacement and redelivery of an interrupted job were
+confirmed. All 20 completed outputs passed the runner's output
+checks, and the recovered target video was independently decoded.
+
+The application-level experiment passed, although Chaos Mesh did
+not report AllRecovered for the pod-kill experiment. The chaos
+resource was subsequently removed.
+
+### REST API failure
+
+The experiment submitted 35 requests, of which 12 were
+acknowledged and 23 were not accepted by the client.
+
+All 12 acknowledged jobs completed successfully. The Kafka
+message-count increase matched the number of acknowledged
+submissions, and the API recovered without a reported restart
+of Kafka or the worker process caused by the API outage.
+
+The experiment demonstrates recovery after temporary API
+unavailability, not uninterrupted submission availability.
+
+### Kafka broker failure
+
+The active controller broker was terminated under load.
+Kafka elected a replacement controller and restored full
+replication across all twelve job partitions.
+
+All 20 submitted jobs completed successfully, and all 20
+downloaded videos passed independent metadata and decoding
+validation.
+
+### Kafka network partition
+
+One Kafka broker was isolated from the remaining two brokers
+for 30 seconds.
+
+The controller leadership changed and all twelve partitions
+subsequently returned to full replication. No broker pod
+replacement or container restart was observed.
+
+Nineteen of twenty upload requests were acknowledged, and all
+nineteen acknowledged jobs completed.
+
+One upload timed out. An additional completed job was
+identified during reconciliation. Its input checksum matched
+the original test video, and the output passed independent
+metadata and full video decoding validation.
+
+The evidence strongly suggests that the timed-out submission
+was processed despite the client not receiving an acknowledgement.
+
+The experiment retains its FAILED verdict because the strict
+submission acceptance criterion was not satisfied. This
+demonstrates the need for submission idempotency and reliable
+client-side reconciliation of ambiguous requests.
+
+### Worker-Kafka network latency
+
+Two matched experiments were conducted with ten identical
+1280 x 720, ten-second MP4 videos, one worker replica and
+one REST API replica.
+
+The fault experiment injected 500 ms of worker-to-Kafka
+network latency for two minutes.
+
+| Metric | Baseline | Injected latency |
+|---|---:|---:|
+| Completed jobs | 10/10 | 10/10 |
+| Valid decoded outputs | 10/10 | 10/10 |
+| Failed jobs | 0 | 0 |
+| Timed-out jobs | 0 | 0 |
+| Mean observed latency | 141.62 s | 142.47 s |
+| Mean terminal-state latency | 139.92 s | 140.94 s |
+| Maximum terminal-state latency | 252.74 s | 255.49 s |
+
+Mean terminal-state latency increased by 0.731 percent.
+
+Both experiments passed and all twenty output videos were
+independently validated. Chaos Mesh confirmed fault injection
+and recovery, and the chaos resource was removed.
+
+The results suggest that conversion and queueing time dominate
+the measured completion latency for this workload. The
+experiment does not establish performance under sustained
+network degradation because the injected delay lasted only
+two minutes.
+
+### Limitations
+
+- Experiments were conducted on a single physical host.
+- The selected failure scenarios were evaluated once each.
+- Network partition testing exposed ambiguous submission outcomes.
+- Permanent storage loss and physical-host failure remain untested.
+- The complete experiment suite has not been repeated on Kubespray.
+
 ## Current status
 
-Status as of 2026-12-01.
+Status as of 2026-12-17.
 
 ### Implemented and validated on kind
 
@@ -623,17 +776,22 @@ Status as of 2026-12-01.
 - Persistent Prometheus and Grafana storage, all 27 configured scrape targets healthy before scaling, application instrumentation, Kafka lag monitoring and a 12-panel dashboard verified.
 - Monitoring batch experiment: 18/18 jobs completed with no failed jobs or status query errors, three concurrent conversions and automatic scale-down to one worker.
 
+- Seven reproducible k6 performance experiments with 6,078 successful conversions and 64,484 successful HTTP requests.
+- Controlled one-worker and three-worker comparison demonstrating a 2.30x throughput speedup.
+- Four-hour soak experiment with eight bursts, 4,877 completed jobs, no failures or timeouts, and no observed application container restarts.
+- Chaos Mesh worker, API and Kafka broker failure experiments under load.
+- Kafka network partition and recovery experiment, including investigation of an ambiguous upload acknowledgement.
+- Matched baseline and worker-to-Kafka latency experiments, including independent output validation.
+
 ### Remaining work
 
-- k6 performance tests, including reproducible HTTP-only and end-to-end conversion workloads.
-- Chaos Mesh fault-injection experiments.
 - Kubespray deployment on VMs, including image distribution, storage provisioning, networking and application integration with the portable Kafka deployment.
-- Repeat scalability and fault-tolerance experiments on the final VM cluster.
-- Final evaluation and report.
+- Validate scalability and fault tolerance on the final VM cluster.
+- Final evaluation, report and demonstration.
 
 ### Known limitations
 
-NFS and the single Traefik replica remain potential single points of failure. Kafka and monitoring use node-local persistent storage, and all kind nodes share one physical host. Abrupt broker crashes, permanent disk or host loss and forced API liveness-failure recovery remain unverified. Worker processing is at-least-once, not transactionally exactly-once. Docker Compose tests predate the latest worker and monitoring changes and should be repeated.
+NFS and the single Traefik replica remain potential single points of failure. Kafka and monitoring use node-local persistent storage, and all kind nodes share one physical host. Permanent disk or host loss and forced API liveness-probe failure remain unverified. Network partition testing exposed an ambiguous upload acknowledgement. Worker processing is at-least-once, not transactionally exactly-once. Docker Compose tests predate the latest worker and monitoring changes and should be repeated.
 
 External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup. The portable Kafka installer has been validated separately on kind, not yet as part of the complete VM deployment.
 
@@ -663,6 +821,11 @@ For Docker Compose, use http://localhost:8000.
 
 Additional scenarios include soak.js and soak-bursts.js.
 
+The four-hour soak experiment uses sustained background
+load with eight periodic bursts:
+
+    k6 run -e BASE_URL="$API_URL" -e VUS=2 -e DURATION_MIN=240 loadtest/soak-bursts.js
+
 The tests use a closed workload model: each virtual user
 submits a video and polls its status until completion,
 failure or timeout before submitting another video.
@@ -678,7 +841,7 @@ failure or timeout before submitting another video.
 
 ### Experimental results on kind
 
-Experiments conducted on December 16, 2026.
+Experiments conducted on December 16–17, 2026.
 
 | Experiment | Jobs | Jobs/min | Mean latency (s) | p95 latency (s) |
 |---|---:|---:|---:|---:|
@@ -688,15 +851,69 @@ Experiments conducted on December 16, 2026.
 | Stress to 25 VUs | 605 | 40.27 | 22.65 | 54.19 |
 | One fixed worker | 66 | 19.02 | 29.46 | 32.17 |
 | Three fixed workers | 141 | 43.77 | 13.24 | 31.12 |
+| Four-hour soak with bursts | 4,877 | 20.31 | 6.33 | 7.09 |
 
-Across these six experiments:
+Across these seven experiments:
 
-- 1,201 successful video conversions.
-- 24,137 successful HTTP requests.
+- 6,078 successful video conversions.
+- 64,484 successful HTTP requests.
 - Zero failed jobs.
 - Zero timed-out jobs.
 - Zero interrupted iterations.
 - All configured k6 thresholds passed.
+
+### Four-hour soak experiment
+
+Conducted on December 17, 2026, using the same 640 x 360,
+10-second MP4 input as the preceding k6 experiments.
+
+Configuration:
+
+- Continuous workload: two virtual users.
+- Eight bursts of 20 jobs each.
+- Six additional virtual users per burst.
+- First burst after five minutes, followed by 30-minute intervals.
+- Normal worker and REST API autoscaling enabled.
+- No injected faults.
+
+| Metric | Result |
+|---|---:|
+| Runtime | 4 h 00 m 05 s |
+| Completed jobs | 4,877 |
+| Completed burst jobs | 160/160 |
+| Successful HTTP requests | 40,347 |
+| Failed HTTP requests | 0 |
+| Failed jobs | 0 |
+| Timed-out jobs | 0 |
+| Interrupted iterations | 0 |
+| Mean end-to-end latency | 6.33 s |
+| p95 end-to-end latency | 7.09 s |
+| HTTP p95 latency | 32 ms |
+| Upload p95 latency | 38 ms |
+| Mean throughput | 20.31 jobs/min |
+| Peak Kafka consumer lag | 8 |
+| Peak worker replicas | 3 |
+| Peak concurrent conversions | 3 |
+| Observed worker container restarts | 0 |
+| Approximate shared storage growth | 0.7 GiB |
+
+All configured thresholds passed. Worker replicas repeatedly
+increased and decreased in response to the bursts, while
+the REST API remained at one replica.
+
+The measured rolling mean conversion duration remained
+between 2.88 and 3.95 seconds. Consumer lag did not accumulate
+progressively, and the system returned to its idle state
+after testing.
+
+Historical Prometheus measurements covered the full experiment
+at 15-second evaluation intervals, including 17 distinct
+worker pods. No container restart increases were observed
+for the workers, Kafka brokers or REST API.
+
+The experiment provides evidence of sustained stability and
+repeated elastic scaling on kind. It does not establish
+indefinite stability or prove the absence of memory leaks.
 
 ### Controlled horizontal scaling comparison
 
@@ -723,7 +940,10 @@ Normal autoscaling limits were restored after testing.
 - All kind nodes share one physical host.
 - Closed-loop workloads do not impose a fixed arrival rate.
 - Different workload profiles are not controlled comparisons.
-- Long-duration soak and burst scenarios require further validation.
+- Long-duration stability was evaluated in one four-hour
+  soak experiment with periodic bursts.
+- Stability beyond four hours and independent repetitions
+  remain unverified.
 - Results should be validated on the final Kubespray deployment.
 - Successful job completion does not independently verify every
   output video's integrity.
