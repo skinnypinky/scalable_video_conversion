@@ -12,19 +12,35 @@ import requests
 
 NAMESPACE = "video-conversion"
 CHAOS_NAMESPACE = "chaos-mesh"
-CHAOS_NAME = "worker-kafka-delay"
+CHAOS_NAME = "worker-kafka-delay-" + uuid.uuid4().hex[:8]
 
-BASE_URL = os.getenv("BASE_URL", "http://localhost:8001")
-VIDEO = Path(os.getenv("VIDEO", "tests/videos/input/input.mp4"))
+BASE_URL = (
+    os.getenv("API_URL")
+    or os.getenv("BASE_URL")
+    or "http://localhost:8001"
+).rstrip("/")
+VIDEO = Path(
+    os.getenv("CHAOS_VIDEO")
+    or os.getenv("VIDEO")
+    or "tests/videos/video.mp4"
+)
 JOBS = int(os.getenv("JOBS", "10"))
 
-MANIFEST = Path("chaos/network-worker-kafka-delay.yaml")
+MANIFEST = Path(
+    "tests/chaos/experiments/network-worker-kafka-delay.yaml"
+)
+
+KAFKA_SELECTOR = os.getenv(
+    "KAFKA_POD_SELECTOR", "app=kafka-portable"
+)
+
+EXPERIMENT_MODE = os.getenv("EXPERIMENT_MODE", "chaos")
 
 TIMESTAMP = datetime.now().strftime("%Y%m%d-%H%M%S")
 RESULT_DIR = Path("tests/chaos/results") / (
-    f"{TIMESTAMP}-worker-kafka-delay"
+    f"{TIMESTAMP}-worker-kafka-delay-{EXPERIMENT_MODE}-{uuid.uuid4().hex[:8]}"
 )
-RESULT_DIR.mkdir(parents=True, exist_ok=True)
+
 
 results = {
     "experiment": "worker-kafka-delay",
@@ -155,6 +171,17 @@ def poll_jobs(timeout=900, interval=3):
 
                 if status in ("COMPLETED", "FAILED"):
                     job["final_status"] = status
+                    job["terminal_status_updated_at"] = body.get("updated_at")
+
+                    try:
+                        terminal = datetime.fromisoformat(body["updated_at"])
+                        submitted = datetime.fromisoformat(job["submitted_at"])
+
+                        job["terminal_duration_seconds"] = round(
+                            (terminal - submitted).total_seconds(), 3
+                        )
+                    except (KeyError, ValueError, TypeError):
+                        job["terminal_duration_seconds"] = None
                     job["completed_at"] = (
                         datetime.now(timezone.utc).isoformat()
                     )
@@ -182,21 +209,54 @@ def poll_jobs(timeout=900, interval=3):
         if job.get("job_id") and not job.get("final_status"):
             job["final_status"] = "TIMEOUT"
 
-def cleanup_existing_chaos():
-    log("Checking for existing NetworkChaos experiment")
-
-    subprocess.run(
+def network_manifest():
+    rendered = subprocess.check_output(
         [
-            "kubectl", "delete", "networkchaos", CHAOS_NAME,
-            "-n", CHAOS_NAMESPACE,
-            "--ignore-not-found=true",
-            "--wait=true",
-            "--timeout=120s",
+            "kubectl", "create", "--dry-run=client",
+            "-f", str(MANIFEST), "-o", "json"
         ],
-        check=True,
+        text=True,
+        timeout=30,
     )
 
-    log("Previous experiment removed")
+    manifest = json.loads(rendered)
+
+    manifest["metadata"]["name"] = CHAOS_NAME
+    manifest["metadata"].pop("creationTimestamp", None)
+    manifest.pop("status", None)
+
+    labels = dict(
+        item.split("=", 1)
+        for item in KAFKA_SELECTOR.split(",")
+    )
+
+    manifest["spec"]["target"]["selector"]["labelSelectors"] = labels
+
+    return manifest
+
+
+def apply_network_chaos():
+    manifest = network_manifest()
+
+    subprocess.run(
+        ["kubectl", "create", "--dry-run=server", "-f", "-"],
+        input=json.dumps(manifest),
+        text=True,
+        check=True,
+        timeout=30,
+    )
+
+    results["network_manifest"] = manifest
+    results["chaos_creation_attempted"] = True
+
+    subprocess.run(
+        ["kubectl", "create", "-f", "-"],
+        input=json.dumps(manifest),
+        text=True,
+        check=True,
+        timeout=30,
+    )
+
 
 def main():
     if not VIDEO.is_file():
@@ -205,26 +265,38 @@ def main():
     if not MANIFEST.is_file():
         raise FileNotFoundError(MANIFEST)
 
-    cleanup_existing_chaos()
+    if EXPERIMENT_MODE not in ("baseline", "chaos"):
+        raise ValueError(f"Unknown experiment mode: {EXPERIMENT_MODE}")
 
+    results["mode"] = EXPERIMENT_MODE
     log(f"Results: {RESULT_DIR}")
 
     snapshot("before")
 
-    log("Applying Chaos Mesh experiment")
-    kubectl("apply", "-f", str(MANIFEST))
+    if EXPERIMENT_MODE == "chaos":
+        log("Applying Chaos Mesh experiment")
+        apply_network_chaos()
 
-    if not chaos_condition("AllInjected", 90):
-        raise RuntimeError("Chaos injection did not succeed")
+        if not chaos_condition("AllInjected", 90):
+            raise RuntimeError("Chaos injection did not succeed")
 
-    snapshot("during")
+        results["injection_confirmed_at"] = (
+            datetime.now(timezone.utc).isoformat()
+        )
+
+        snapshot("during")
+    else:
+        log("Baseline experiment: no network delay")
 
     submit_jobs()
     snapshot("after-upload")
 
     poll_jobs()
 
-    recovered = chaos_condition("AllRecovered", 240)
+    recovered = (
+        chaos_condition("AllRecovered", 240)
+        if EXPERIMENT_MODE == "chaos" else None
+    )
 
     snapshot("final")
 
@@ -258,6 +330,7 @@ def main():
                     j["duration_seconds"]
                     for j in results["jobs"]
                     if j.get("duration_seconds") is not None
+                    and j.get("final_status") == "COMPLETED"
                 ) / successful, 2
             ) if successful else None
         ),
@@ -271,7 +344,7 @@ def main():
         "all_jobs_completed": successful == JOBS,
         "no_failed_jobs": failed == 0,
         "no_timed_out_jobs": timed_out == 0,
-        "network_recovered": recovered,
+        "network_recovered": recovered if EXPERIMENT_MODE == "chaos" else True,
     }
 
     results["passed"] = all(results["assertions"].values())
@@ -293,8 +366,49 @@ def main():
     return 0 if results["passed"] else 1
 
 if __name__ == "__main__":
+    RESULT_DIR.mkdir(parents=True, exist_ok=False)
+    exit_code = 2
+
     try:
-        sys.exit(main())
-    except Exception as exc:
+        exit_code = main()
+
+    except (Exception, KeyboardInterrupt) as exc:
+        results["passed"] = False
+        results["error"] = repr(exc)
         log(f"Experiment error: {exc}")
-        sys.exit(1)
+
+    finally:
+        if results.get("chaos_creation_attempted"):
+            try:
+                subprocess.run(
+                    [
+                        "kubectl", "delete", "networkchaos",
+                        CHAOS_NAME,
+                        "-n", CHAOS_NAMESPACE,
+                        "--ignore-not-found=true",
+                        "--wait=true",
+                        "--timeout=90s",
+                    ],
+                    check=True,
+                    timeout=105,
+                )
+
+                results["cleanup_success"] = True
+
+            except Exception as exc:
+                results["cleanup_success"] = False
+                results["cleanup_error"] = repr(exc)
+                results["passed"] = False
+                exit_code = 2
+
+        results["finished_at"] = datetime.now(timezone.utc).isoformat()
+
+        for job in results["jobs"]:
+            job.pop("submitted_monotonic", None)
+
+        with open(RESULT_DIR / "result.json", "w") as file:
+            json.dump(results, file, indent=2)
+
+        log(f"Final results saved in {RESULT_DIR}")
+
+    sys.exit(exit_code)
