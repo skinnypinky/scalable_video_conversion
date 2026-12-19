@@ -1,0 +1,7 @@
+Messages before: 5178
+Messages after: 5198
+New messages: 20
+Missing acknowledged jobs: []
+Unacknowledged jobs: ['0cb9237e-35a7-42a0-b7b2-df924ebe34a0']
+Duplicate new messages: 0
+Removed messages: 0

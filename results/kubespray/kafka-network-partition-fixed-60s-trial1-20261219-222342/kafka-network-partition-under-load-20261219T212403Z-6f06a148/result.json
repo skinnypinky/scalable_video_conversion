@@ -1,0 +1,157 @@
+{
+  "experiment": "kafka-network-partition-under-load",
+  "started_at": "2026-12-19T21:24:03.921532+00:00",
+  "result": "PASSED",
+  "summary": {
+    "submitted": 20,
+    "accepted": 20,
+    "upload_failures": 0,
+    "completed": 20,
+    "failed": 0,
+    "nonterminal": 0,
+    "valid_outputs": 20,
+    "quorum_samples": 26,
+    "quorum_command_successes": 26,
+    "quorum_command_failures": 0,
+    "topic_description_successes": 26,
+    "all_brokers_ready_at_end": true,
+    "brokers_unchanged_at_end": true,
+    "chaos_injection_confirmed": true,
+    "chaos_recovery_confirmed": true,
+    "monitor_errors_count": 0
+  },
+  "finished_at": "2026-12-19T21:30:24.641939+00:00",
+  "duration_seconds": 380.72,
+  "configuration": {
+    "jobs": 20,
+    "before_partition": 3,
+    "upload_interval_seconds": 2.0,
+    "partition_duration": "30s",
+    "job_timeout_seconds": 600,
+    "upload_http_timeout_seconds": 60.0
+  },
+  "uploads": [
+    {
+      "sequence": 1,
+      "upload_latency_seconds": 0.066,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 2,
+      "upload_latency_seconds": 0.068,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 3,
+      "upload_latency_seconds": 0.084,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 4,
+      "upload_latency_seconds": 33.67,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 5,
+      "upload_latency_seconds": 0.084,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 6,
+      "upload_latency_seconds": 0.08,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 7,
+      "upload_latency_seconds": 0.092,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 8,
+      "upload_latency_seconds": 0.091,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 9,
+      "upload_latency_seconds": 0.12,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 10,
+      "upload_latency_seconds": 0.097,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 11,
+      "upload_latency_seconds": 0.083,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 12,
+      "upload_latency_seconds": 0.102,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 13,
+      "upload_latency_seconds": 0.1,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 14,
+      "upload_latency_seconds": 0.085,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 15,
+      "upload_latency_seconds": 0.105,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 16,
+      "upload_latency_seconds": 0.109,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 17,
+      "upload_latency_seconds": 0.096,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 18,
+      "upload_latency_seconds": 0.085,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 19,
+      "upload_latency_seconds": 0.087,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 20,
+      "upload_latency_seconds": 0.077,
+      "http_status": 202,
+      "accepted": true
+    }
+  ],
+  "monitor_errors_count": 0,
+  "cleanup_success": true
+}

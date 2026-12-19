@@ -1,0 +1,19 @@
+{
+  "experiment": "worker-kafka-delay",
+  "started_at": "2026-12-18T11:43:37.094302+00:00",
+  "assertions": {
+    "all_uploads_accepted": true,
+    "all_jobs_completed": true,
+    "no_failed_jobs": true,
+    "no_timed_out_jobs": true,
+    "network_recovered": true
+  },
+  "summary": {
+    "submitted": 10,
+    "completed": 10,
+    "failed": 0,
+    "timed_out": 0,
+    "average_duration_seconds": 93.72
+  },
+  "finished_at": "2026-12-18T11:46:16.212178+00:00"
+}

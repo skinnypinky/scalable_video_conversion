@@ -1,0 +1,242 @@
+{
+  "experiment": "api-failure-under-load",
+  "started_at": "2026-12-18T11:05:35.562812+00:00",
+  "result": "PASSED",
+  "questions": {
+    "Q1_existing_jobs_keep_processing": true,
+    "Q2_new_submissions_fail_cleanly": true,
+    "Q3_api_recovers_without_kafka_worker_restart": true,
+    "Q4_post_recovery_jobs_processed": true,
+    "Q5_no_accepted_submission_lost": true
+  },
+  "summary": {
+    "submitted": 35,
+    "accepted": 11,
+    "not_accepted": 24,
+    "completed": 11,
+    "failed": 0,
+    "nonterminal": 0,
+    "outage_effective": true,
+    "chaos_mesh_all_recovered": true,
+    "monitor_errors_count": 0
+  },
+  "finished_at": "2026-12-18T11:08:39.389373+00:00",
+  "duration_seconds": 183.827,
+  "configuration": {
+    "upload_interval_seconds": 2.0,
+    "job_timeout_seconds": 600
+  },
+  "uploads": [
+    {
+      "sequence": 1,
+      "upload_latency_seconds": 0.103,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 2,
+      "upload_latency_seconds": 0.075,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 3,
+      "upload_latency_seconds": 0.08,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 4,
+      "upload_latency_seconds": 0.063,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 5,
+      "upload_latency_seconds": 0.071,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 6,
+      "upload_latency_seconds": 0.077,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 7,
+      "upload_latency_seconds": 0.518,
+      "http_status": 502,
+      "accepted": false
+    },
+    {
+      "sequence": 8,
+      "upload_latency_seconds": 0.507,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 9,
+      "upload_latency_seconds": 0.506,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 10,
+      "upload_latency_seconds": 0.507,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 11,
+      "upload_latency_seconds": 0.507,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 12,
+      "upload_latency_seconds": 0.505,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 13,
+      "upload_latency_seconds": 0.507,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 14,
+      "upload_latency_seconds": 0.508,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 15,
+      "upload_latency_seconds": 0.506,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 16,
+      "upload_latency_seconds": 0.511,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 17,
+      "upload_latency_seconds": 0.508,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 18,
+      "upload_latency_seconds": 0.506,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 19,
+      "upload_latency_seconds": 0.506,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 20,
+      "upload_latency_seconds": 0.506,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 21,
+      "upload_latency_seconds": 0.508,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 22,
+      "upload_latency_seconds": 0.506,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 23,
+      "upload_latency_seconds": 0.508,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 24,
+      "upload_latency_seconds": 0.508,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 25,
+      "upload_latency_seconds": 0.507,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 26,
+      "upload_latency_seconds": 0.511,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 27,
+      "upload_latency_seconds": 0.508,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 28,
+      "upload_latency_seconds": 0.507,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 29,
+      "upload_latency_seconds": 0.508,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 30,
+      "upload_latency_seconds": 0.506,
+      "http_status": 503,
+      "accepted": false
+    },
+    {
+      "sequence": 31,
+      "upload_latency_seconds": 0.112,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 32,
+      "upload_latency_seconds": 0.089,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 33,
+      "upload_latency_seconds": 0.096,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 34,
+      "upload_latency_seconds": 0.096,
+      "http_status": 202,
+      "accepted": true
+    },
+    {
+      "sequence": 35,
+      "upload_latency_seconds": 0.098,
+      "http_status": 202,
+      "accepted": true
+    }
+  ],
+  "monitor_errors_count": 0
+}

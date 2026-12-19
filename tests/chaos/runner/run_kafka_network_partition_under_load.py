@@ -40,6 +40,7 @@ WORKER_LABEL = "app=ffmpeg-worker"
 STATUS_POLL_INTERVAL = 0.5
 KAFKA_MONITOR_INTERVAL = 5.0
 HTTP_TIMEOUT = 15
+UPLOAD_HTTP_TIMEOUT = HTTP_TIMEOUT
 
 
 def now() -> str:
@@ -125,7 +126,7 @@ def upload(video: Path, sequence: int) -> dict[str, Any]:
         with video.open("rb") as f:
             response = requests.post(
                 f"{API_URL.rstrip('/')}/upload",
-                files={"file": (video.name, f, "video/mp4")}, timeout=HTTP_TIMEOUT)
+                files={"file": (video.name, f, "video/mp4")}, timeout=UPLOAD_HTTP_TIMEOUT)
         record["upload_latency_seconds"] = round(time.monotonic() - started, 3)
         try:
             body = response.json()
@@ -267,6 +268,7 @@ def broker_signature(brokers: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def main() -> int:
+    global UPLOAD_HTTP_TIMEOUT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--video")
     parser.add_argument("--jobs", type=int, default=20)
@@ -275,7 +277,9 @@ def main() -> int:
     parser.add_argument("--partition-duration", default="30s")
     parser.add_argument("--job-timeout", type=int, default=600)
     parser.add_argument("--recovery-timeout", type=int, default=180)
+    parser.add_argument("--upload-http-timeout", type=float, default=HTTP_TIMEOUT)
     args = parser.parse_args()
+    UPLOAD_HTTP_TIMEOUT = args.upload_http_timeout
     if args.jobs < 2 or not 1 <= args.before_partition < args.jobs:
         parser.error("--jobs must be >= 2 and --before-partition between 1 and jobs-1")
 
@@ -291,6 +295,7 @@ def main() -> int:
                           "upload_interval_seconds": args.upload_interval,
                           "partition_duration": args.partition_duration,
                           "job_timeout_seconds": args.job_timeout,
+                         "upload_http_timeout_seconds": UPLOAD_HTTP_TIMEOUT,
                           "broker_selector": BROKER_SELECTOR,
                           "target_selector": TARGET_SELECTOR,
                           "inspection_broker": KAFKA_CLI_POD},

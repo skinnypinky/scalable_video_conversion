@@ -1,0 +1,4 @@
+New Kafka messages: 20
+Missing acknowledged jobs: []
+Unacknowledged jobs: []
+Duplicate new messages: 0
