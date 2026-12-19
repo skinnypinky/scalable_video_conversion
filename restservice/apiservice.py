@@ -1,4 +1,6 @@
 import json
+import asyncio
+import logging
 import uuid
 import os
 import time
@@ -22,6 +24,7 @@ for directory in (INPUT_DIR, OUTPUT_DIR, STATUS_DIR):
 KAFKA_TOPIC = "video-jobs"
 
 producer = None
+logger = logging.getLogger(__name__)
 
 HTTP_REQUESTS = Counter(
     "video_api_http_requests_total",
@@ -98,6 +101,7 @@ async def lifespan(app: FastAPI):
             "localhost:9092"
         ),
         acks="all",
+        enable_idempotence=True,
         value_serializer=lambda value: json.dumps(value).encode("utf-8")
     )
 
@@ -176,12 +180,18 @@ async def upload_video(file: UploadFile = File(...)):
     }
 
     try:
-        await producer.send_and_wait(
-            KAFKA_TOPIC,
-            job,
-            key=job_id.encode("utf-8")
+        await asyncio.wait_for(
+            producer.send_and_wait(
+                KAFKA_TOPIC,
+                job,
+                key=job_id.encode("utf-8")
+            ),
+            timeout=55.0
         )
     except Exception:
+        logger.exception(
+            "Could not confirm submission of job %s", job_id
+        )
         JOB_SUBMISSION_ERRORS.inc()
 
         raise HTTPException(
