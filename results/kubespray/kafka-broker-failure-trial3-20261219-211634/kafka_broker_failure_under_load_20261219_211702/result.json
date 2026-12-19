@@ -1,0 +1,156 @@
+{
+  "experiment": "kafka-broker-failure-under-load",
+  "started_at": "2026-12-19T20:17:02.142613+00:00",
+  "recovery": {
+    "quorum_degraded_observed_at": null,
+    "quorum_available_after_injection_at": "2026-12-19T20:17:20.222547+00:00",
+    "quorum_recovered_at": null,
+    "quorum_recovered_elapsed_seconds": null,
+    "isr_degraded_observed_at": "2026-12-19T20:17:20.222547+00:00",
+    "full_isr_observed_after_injection_at": "2026-12-19T20:17:24.816208+00:00",
+    "full_isr_recovered_at": "2026-12-19T20:17:24.816208+00:00",
+    "full_isr_recovered_elapsed_seconds": 22.674
+  },
+  "job_summary": {
+    "submitted": 20,
+    "accepted": 20,
+    "upload_failures": 0,
+    "completed": 20,
+    "failed": 0,
+    "non_terminal": 0
+  },
+  "result": "PASSED",
+  "finished_at": "2026-12-19T20:23:19.036527+00:00",
+  "duration_seconds": 376.894,
+  "settings": {
+    "total_jobs": 20,
+    "jobs_before_failure": 3,
+    "upload_interval_seconds": 2.0,
+    "poll_interval_seconds": 0.2,
+    "expected_partitions": 12,
+    "expected_replicas_per_partition": 3
+  },
+  "uploads": [
+    {
+      "index": 1,
+      "http_status": 202,
+      "upload_duration_seconds": 0.084,
+      "accepted": true
+    },
+    {
+      "index": 2,
+      "http_status": 202,
+      "upload_duration_seconds": 0.085,
+      "accepted": true
+    },
+    {
+      "index": 3,
+      "http_status": 202,
+      "upload_duration_seconds": 0.089,
+      "accepted": true
+    },
+    {
+      "index": 4,
+      "http_status": 202,
+      "upload_duration_seconds": 0.079,
+      "accepted": true
+    },
+    {
+      "index": 5,
+      "http_status": 202,
+      "upload_duration_seconds": 0.077,
+      "accepted": true
+    },
+    {
+      "index": 6,
+      "http_status": 202,
+      "upload_duration_seconds": 0.207,
+      "accepted": true
+    },
+    {
+      "index": 7,
+      "http_status": 202,
+      "upload_duration_seconds": 0.085,
+      "accepted": true
+    },
+    {
+      "index": 8,
+      "http_status": 202,
+      "upload_duration_seconds": 0.088,
+      "accepted": true
+    },
+    {
+      "index": 9,
+      "http_status": 202,
+      "upload_duration_seconds": 0.109,
+      "accepted": true
+    },
+    {
+      "index": 10,
+      "http_status": 202,
+      "upload_duration_seconds": 0.109,
+      "accepted": true
+    },
+    {
+      "index": 11,
+      "http_status": 202,
+      "upload_duration_seconds": 0.099,
+      "accepted": true
+    },
+    {
+      "index": 12,
+      "http_status": 202,
+      "upload_duration_seconds": 0.1,
+      "accepted": true
+    },
+    {
+      "index": 13,
+      "http_status": 202,
+      "upload_duration_seconds": 0.081,
+      "accepted": true
+    },
+    {
+      "index": 14,
+      "http_status": 202,
+      "upload_duration_seconds": 0.092,
+      "accepted": true
+    },
+    {
+      "index": 15,
+      "http_status": 202,
+      "upload_duration_seconds": 0.094,
+      "accepted": true
+    },
+    {
+      "index": 16,
+      "http_status": 202,
+      "upload_duration_seconds": 0.08,
+      "accepted": true
+    },
+    {
+      "index": 17,
+      "http_status": 202,
+      "upload_duration_seconds": 0.093,
+      "accepted": true
+    },
+    {
+      "index": 18,
+      "http_status": 202,
+      "upload_duration_seconds": 0.084,
+      "accepted": true
+    },
+    {
+      "index": 19,
+      "http_status": 202,
+      "upload_duration_seconds": 0.088,
+      "accepted": true
+    },
+    {
+      "index": 20,
+      "http_status": 202,
+      "upload_duration_seconds": 0.095,
+      "accepted": true
+    }
+  ],
+  "cleanup_success": true
+}

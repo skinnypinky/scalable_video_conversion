@@ -1,0 +1,15 @@
+{
+  "programs": [],
+  "stream_groups": [],
+  "streams": [
+    {
+      "codec_name": "vp9",
+      "width": 1280,
+      "height": 720
+    }
+  ],
+  "format": {
+    "duration": "10.000000",
+    "size": "3997760"
+  }
+}

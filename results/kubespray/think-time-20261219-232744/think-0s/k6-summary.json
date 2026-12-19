@@ -1,0 +1,198 @@
+{
+  "metrics": {
+    "data_sent": {
+      "count": 11631237,
+      "rate": 37135.91061743681
+    },
+    "http_req_sending": {
+      "med": 0.029473,
+      "max": 1.267023,
+      "p(90)": 0.05403040000000012,
+      "p(95)": 0.13123559999999976,
+      "avg": 0.04103495939361121,
+      "min": 0.011454
+    },
+    "job_completion_time": {
+      "p(90)": 15495.600000000006,
+      "p(95)": 16790.79999999999,
+      "avg": 9118.748502994013,
+      "min": 4023,
+      "med": 8056,
+      "max": 20159,
+      "thresholds": {
+        "p(95)<60000": false
+      }
+    },
+    "http_req_duration": {
+      "max": 246.860917,
+      "p(90)": 36.26200560000001,
+      "p(95)": 46.4495854,
+      "avg": 9.713350070925841,
+      "min": 1.47802,
+      "med": 4.071084
+    },
+    "iterations": {
+      "count": 167,
+      "rate": 0.5331932513379228
+    },
+    "http_reqs": {
+      "count": 1847,
+      "rate": 5.897053504318224
+    },
+    "http_req_duration{expected_response:true}": {
+      "min": 1.47802,
+      "med": 4.071084,
+      "max": 246.860917,
+      "p(90)": 36.26200560000001,
+      "p(95)": 46.4495854,
+      "avg": 9.713350070925841
+    },
+    "http_req_connecting": {
+      "max": 0.50741,
+      "p(90)": 0,
+      "p(95)": 0,
+      "avg": 0.0013476654033567949,
+      "min": 0,
+      "med": 0
+    },
+    "job_end_to_end_time": {
+      "med": 8112,
+      "max": 20210,
+      "p(90)": 15544.400000000005,
+      "p(95)": 16891.89999999999,
+      "avg": 9175.20359281437,
+      "min": 4064
+    },
+    "checks": {
+      "passes": 501,
+      "fails": 0,
+      "thresholds": {
+        "rate>0.95": false
+      },
+      "value": 1
+    },
+    "http_req_failed": {
+      "passes": 0,
+      "fails": 1847,
+      "thresholds": {
+        "rate<0.05": false
+      },
+      "value": 0
+    },
+    "jobs_failed": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": false
+      }
+    },
+    "vus": {
+      "min": 1,
+      "max": 5,
+      "value": 1
+    },
+    "http_req_blocked": {
+      "max": 0.942184,
+      "p(90)": 0.013856600000000005,
+      "p(95)": 0.015156,
+      "avg": 0.01388603573362213,
+      "min": 0.005797,
+      "med": 0.011106
+    },
+    "http_req_receiving": {
+      "p(95)": 0.12071699999999998,
+      "avg": 0.09014139036275058,
+      "min": 0.038134,
+      "med": 0.087723,
+      "max": 0.491766,
+      "p(90)": 0.11254560000000001
+    },
+    "jobs_timed_out": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": false
+      }
+    },
+    "video_upload_duration": {
+      "p(90)": 61,
+      "p(95)": 86.69999999999999,
+      "avg": 56.35928143712575,
+      "min": 36,
+      "med": 48,
+      "max": 248,
+      "thresholds": {
+        "p(95)<2000": false
+      }
+    },
+    "http_req_tls_handshaking": {
+      "p(95)": 0,
+      "avg": 0,
+      "min": 0,
+      "med": 0,
+      "max": 0,
+      "p(90)": 0
+    },
+    "iteration_duration": {
+      "min": 4063.703222,
+      "med": 8111.317457,
+      "max": 20210.416104,
+      "p(90)": 15544.626256600006,
+      "p(95)": 16891.71356489999,
+      "avg": 9175.3205232994
+    },
+    "http_req_waiting": {
+      "p(90)": 36.022890400000016,
+      "p(95)": 46.2437857,
+      "avg": 9.582173721169475,
+      "min": 1.382404,
+      "med": 3.952351,
+      "max": 246.590414
+    },
+    "jobs_completed": {
+      "count": 167,
+      "rate": 0.5331932513379228,
+      "thresholds": {
+        "count>0": false
+      }
+    },
+    "vus_max": {
+      "value": 5,
+      "min": 5,
+      "max": 5
+    },
+    "data_received": {
+      "count": 461685,
+      "rate": 1474.0558457721493
+    }
+  },
+  "root_group": {
+    "id": "d41d8cd98f00b204e9800998ecf8427e",
+    "groups": {},
+    "checks": {
+      "upload accepted (202)": {
+        "name": "upload accepted (202)",
+        "path": "::upload accepted (202)",
+        "id": "12fc83ce62405cf5cd76e43dfd8172a7",
+        "passes": 167,
+        "fails": 0
+      },
+      "job ID returned": {
+        "fails": 0,
+        "name": "job ID returned",
+        "path": "::job ID returned",
+        "id": "9dd2bcd5db22b5c96544bb63be44d7a5",
+        "passes": 167
+      },
+      "job completed successfully": {
+        "fails": 0,
+        "name": "job completed successfully",
+        "path": "::job completed successfully",
+        "id": "ce8f6ab4879f8157213ee289cb20e445",
+        "passes": 167
+      }
+    },
+    "name": "",
+    "path": ""
+  }
+}

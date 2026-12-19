@@ -1,0 +1,7 @@
+Messages before: 5218
+Messages after: 5238
+New messages: 20
+Missing acknowledged jobs: []
+Unacknowledged jobs: []
+Duplicate new messages: 0
+Removed messages: 0

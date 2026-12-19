@@ -1,0 +1,198 @@
+{
+  "root_group": {
+    "name": "",
+    "path": "",
+    "id": "d41d8cd98f00b204e9800998ecf8427e",
+    "groups": {},
+    "checks": {
+      "upload accepted (202)": {
+        "name": "upload accepted (202)",
+        "path": "::upload accepted (202)",
+        "id": "12fc83ce62405cf5cd76e43dfd8172a7",
+        "passes": 124,
+        "fails": 0
+      },
+      "job ID returned": {
+        "name": "job ID returned",
+        "path": "::job ID returned",
+        "id": "9dd2bcd5db22b5c96544bb63be44d7a5",
+        "passes": 124,
+        "fails": 0
+      },
+      "job completed successfully": {
+        "name": "job completed successfully",
+        "path": "::job completed successfully",
+        "id": "ce8f6ab4879f8157213ee289cb20e445",
+        "passes": 124,
+        "fails": 0
+      }
+    }
+  },
+  "metrics": {
+    "jobs_failed": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": false
+      }
+    },
+    "http_req_duration{expected_response:true}": {
+      "med": 4.5958155,
+      "max": 158.677861,
+      "p(90)": 37.72112620000002,
+      "p(95)": 45.2040379,
+      "avg": 11.340517857267933,
+      "min": 1.719956
+    },
+    "http_req_waiting": {
+      "avg": 11.207135285464116,
+      "min": 1.641313,
+      "med": 4.485393500000001,
+      "max": 158.503881,
+      "p(90)": 37.56615060000002,
+      "p(95)": 44.98087585000001
+    },
+    "job_completion_time": {
+      "avg": 7268.709677419355,
+      "min": 4022,
+      "med": 7049,
+      "max": 21146,
+      "p(90)": 11093.8,
+      "p(95)": 13097.95,
+      "thresholds": {
+        "p(95)<60000": false
+      }
+    },
+    "http_req_duration": {
+      "p(90)": 37.72112620000002,
+      "p(95)": 45.2040379,
+      "avg": 11.340517857267933,
+      "min": 1.719956,
+      "med": 4.5958155,
+      "max": 158.677861
+    },
+    "http_reqs": {
+      "count": 1142,
+      "rate": 3.674246700384913
+    },
+    "jobs_timed_out": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": false
+      }
+    },
+    "vus_max": {
+      "max": 5,
+      "value": 5,
+      "min": 5
+    },
+    "data_sent": {
+      "count": 8609066,
+      "rate": 27698.627271362468
+    },
+    "iteration_duration": {
+      "med": 12100.993038,
+      "max": 26308.516685,
+      "p(90)": 16135.745101800001,
+      "p(95)": 18141.85747455,
+      "avg": 12320.931030854836,
+      "min": 9056.753506
+    },
+    "iterations": {
+      "count": 124,
+      "rate": 0.39895498322918493
+    },
+    "http_req_sending": {
+      "max": 0.730698,
+      "p(90)": 0.11021220000000007,
+      "p(95)": 0.15127655,
+      "avg": 0.04389374781085812,
+      "min": 0.00894,
+      "med": 0.029055
+    },
+    "http_req_blocked": {
+      "min": 0.004679,
+      "med": 0.010965,
+      "max": 1.125173,
+      "p(90)": 0.013606000000000012,
+      "p(95)": 0.014593500000000004,
+      "avg": 0.015456861646234735
+    },
+    "checks": {
+      "fails": 0,
+      "passes": 372,
+      "thresholds": {
+        "rate>0.95": false
+      },
+      "value": 1
+    },
+    "jobs_completed": {
+      "count": 124,
+      "rate": 0.39895498322918493,
+      "thresholds": {
+        "count>0": false
+      }
+    },
+    "http_req_receiving": {
+      "avg": 0.08948882399299478,
+      "min": 0.036039,
+      "med": 0.087653,
+      "max": 1.124823,
+      "p(90)": 0.11237010000000001,
+      "p(95)": 0.12200200000000001
+    },
+    "job_end_to_end_time": {
+      "avg": 7320.225806451613,
+      "min": 4056,
+      "med": 7100,
+      "max": 21308,
+      "p(90)": 11135,
+      "p(95)": 13141.75
+    },
+    "data_received": {
+      "count": 285839,
+      "rate": 919.6523665423144
+    },
+    "http_req_failed": {
+      "passes": 0,
+      "fails": 1142,
+      "thresholds": {
+        "rate<0.05": false
+      },
+      "value": 0
+    },
+    "http_req_connecting": {
+      "avg": 0.0035610192644483364,
+      "min": 0,
+      "med": 0,
+      "max": 0.985556,
+      "p(90)": 0,
+      "p(95)": 0
+    },
+    "vus": {
+      "value": 1,
+      "min": 1,
+      "max": 5
+    },
+    "video_upload_duration": {
+      "avg": 51.41935483870968,
+      "min": 32,
+      "med": 44.5,
+      "max": 162,
+      "p(90)": 75,
+      "p(95)": 88.79999999999995,
+      "thresholds": {
+        "p(95)<2000": false
+      }
+    },
+    "http_req_tls_handshaking": {
+      "p(90)": 0,
+      "p(95)": 0,
+      "avg": 0,
+      "min": 0,
+      "med": 0,
+      "max": 0
+    }
+  }
+}

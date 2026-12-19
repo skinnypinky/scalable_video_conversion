@@ -897,7 +897,11 @@ NFS and the single Traefik replica remain potential single points of failure. Ka
 
 External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup.
 
-Keep generated videos, local experimental measurements, screenshots, credentials and host-specific backups outside Git. Save experiment evidence separately for the final report.
+Selected experimental results and Grafana screenshots are available
+in the [experimental results directory](results/README.md).
+
+Keep generated videos, raw deployment logs, Kafka message dumps,
+credentials and host-specific backups outside Git.
 
 
 ## Performance Testing with k6

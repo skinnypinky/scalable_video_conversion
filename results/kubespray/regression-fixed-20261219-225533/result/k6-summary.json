@@ -1,0 +1,195 @@
+{
+  "root_group": {
+    "name": "",
+    "path": "",
+    "id": "d41d8cd98f00b204e9800998ecf8427e",
+    "groups": {},
+    "checks": {
+      "upload accepted (202)": {
+        "name": "upload accepted (202)",
+        "path": "::upload accepted (202)",
+        "id": "12fc83ce62405cf5cd76e43dfd8172a7",
+        "passes": 355,
+        "fails": 0
+      },
+      "job ID returned": {
+        "passes": 355,
+        "fails": 0,
+        "name": "job ID returned",
+        "path": "::job ID returned",
+        "id": "9dd2bcd5db22b5c96544bb63be44d7a5"
+      },
+      "job completed successfully": {
+        "name": "job completed successfully",
+        "path": "::job completed successfully",
+        "id": "ce8f6ab4879f8157213ee289cb20e445",
+        "passes": 355,
+        "fails": 0
+      }
+    }
+  },
+  "metrics": {
+    "vus": {
+      "value": 1,
+      "min": 1,
+      "max": 8
+    },
+    "iteration_duration": {
+      "min": 4057.403355,
+      "med": 5119.674384,
+      "max": 27146.167184,
+      "p(90)": 14157.2425246,
+      "p(95)": 18184.555347999998,
+      "avg": 7433.507566695777
+    },
+    "iterations": {
+      "count": 355,
+      "rate": 0.3932140814488853
+    },
+    "jobs_completed": {
+      "count": 355,
+      "rate": 0.3932140814488853,
+      "thresholds": {
+        "count>0": false
+      }
+    },
+    "jobs_failed": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": false
+      }
+    },
+    "job_end_to_end_time": {
+      "med": 5119,
+      "max": 27146,
+      "p(90)": 14156.800000000001,
+      "p(95)": 18184,
+      "avg": 7433.391549295775,
+      "min": 4058
+    },
+    "http_req_duration": {
+      "max": 240.200888,
+      "p(90)": 39.74061100000001,
+      "p(95)": 46.5765038,
+      "avg": 11.351910851314582,
+      "min": 1.65137,
+      "med": 4.365054
+    },
+    "vus_max": {
+      "value": 20,
+      "min": 20,
+      "max": 20
+    },
+    "data_received": {
+      "count": 829816,
+      "rate": 919.1417921453188
+    },
+    "http_req_duration{expected_response:true}": {
+      "avg": 11.351910851314582,
+      "min": 1.65137,
+      "med": 4.365054,
+      "max": 240.200888,
+      "p(90)": 39.74061100000001,
+      "p(95)": 46.5765038
+    },
+    "http_req_blocked": {
+      "avg": 0.016083818071925136,
+      "min": 0.005238,
+      "med": 0.011314,
+      "max": 1.241042,
+      "p(90)": 0.013842800000000018,
+      "p(95)": 0.014946
+    },
+    "http_req_sending": {
+      "avg": 0.0485277334542158,
+      "min": 0.011035,
+      "med": 0.029543,
+      "max": 6.044222,
+      "p(90)": 0.08864480000000002,
+      "p(95)": 0.142494
+    },
+    "http_req_waiting": {
+      "med": 4.245972,
+      "max": 234.088429,
+      "p(90)": 39.540649200000004,
+      "p(95)": 46.3934586,
+      "avg": 11.21304019764274,
+      "min": 1.558479
+    },
+    "data_sent": {
+      "count": 24651631,
+      "rate": 27305.263210934834
+    },
+    "job_completion_time": {
+      "med": 5073,
+      "max": 27111,
+      "p(90)": 14108.800000000001,
+      "p(95)": 18135.1,
+      "avg": 7377.971830985915,
+      "min": 4021,
+      "thresholds": {
+        "p(95)<180000": false
+      }
+    },
+    "http_reqs": {
+      "count": 3309,
+      "rate": 3.6651982972235535
+    },
+    "http_req_connecting": {
+      "avg": 0.0037778815352070114,
+      "min": 0,
+      "med": 0,
+      "max": 0.982204,
+      "p(90)": 0,
+      "p(95)": 0
+    },
+    "http_req_receiving": {
+      "max": 0.257581,
+      "p(90)": 0.114473,
+      "p(95)": 0.12325899999999998,
+      "avg": 0.09034292021758804,
+      "min": 0.025772,
+      "med": 0.088282
+    },
+    "http_req_failed": {
+      "fails": 3309,
+      "passes": 0,
+      "thresholds": {
+        "rate<0.01": false
+      },
+      "value": 0
+    },
+    "video_upload_duration": {
+      "min": 30,
+      "med": 45,
+      "max": 242,
+      "p(90)": 67.60000000000002,
+      "p(95)": 131.30000000000138,
+      "avg": 55.309859154929576
+    },
+    "checks": {
+      "passes": 1065,
+      "fails": 0,
+      "thresholds": {
+        "rate>0.95": false
+      },
+      "value": 1
+    },
+    "http_req_tls_handshaking": {
+      "avg": 0,
+      "min": 0,
+      "med": 0,
+      "max": 0,
+      "p(90)": 0,
+      "p(95)": 0
+    },
+    "jobs_timed_out": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": false
+      }
+    }
+  }
+}
