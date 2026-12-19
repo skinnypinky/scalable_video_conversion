@@ -18,7 +18,23 @@ export const jobsFailed = new Counter('jobs_failed');
 
 const video = open(VIDEO_PATH, 'b');
 
+const THINK_TIME = Number(__ENV.THINK_TIME || 0);
+
+if (!Number.isFinite(THINK_TIME) || THINK_TIME < 0) {
+    throw new Error('THINK_TIME must be a non-negative number of seconds');
+}
+
 export function runUpload() {
+    try {
+        return executeUpload();
+    } finally {
+        if (THINK_TIME > 0) {
+            sleep(THINK_TIME);
+        }
+    }
+}
+
+function executeUpload() {
     jobsCompleted.add(0);
     jobsFailed.add(0);
     jobsTimedOut.add(0);
