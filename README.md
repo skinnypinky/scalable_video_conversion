@@ -34,7 +34,7 @@ Requires Docker, kind, kubectl and Helm. These instructions assume an existing k
 - **Existing migrated cluster:** use the legacy Kafka manifests and their existing initialized volumes, following the instructions below.
 - **Fresh Kubernetes installation:** use the [portable Kafka installer](#portable-kafka-deployment). Do not apply the legacy Kafka manifests to the same namespace.
 
-Docker Compose remains the simplest option for local development without Kubernetes. The portable Kafka installer has been tested on kind; full application integration on a fresh Kubespray cluster remains to be verified.
+Docker Compose remains the simplest option for local development without Kubernetes. See [Kubespray evaluation](#kubespray-evaluation) for VM setup.
 
 ### Host setup
 
@@ -485,9 +485,7 @@ after successful initialization.
 Permanent disk loss and controller replacement require a
 separate recovery procedure.
 
-The deployment has been validated on kind. Storage provisioning,
-networking and application integration on Kubespray VMs remain
-to be verified.
+The portable deployment was validated on kind and Kubespray.
 
 ## Monitoring and Observability
 
@@ -758,11 +756,117 @@ two minutes.
 - The selected failure scenarios were evaluated once each.
 - Network partition testing exposed ambiguous submission outcomes.
 - Permanent storage loss and physical-host failure remain untested.
-- The complete experiment suite has not been repeated on Kubespray.
+- See the separate VM results below.
+
+## Kubespray evaluation
+
+The lab ran four Debian 13 VMs on one KVM/libvirt host with Kubernetes
+v1.36.4 and containerd 2.3.5. The control plane also hosted NFS.
+
+| Node | Address | Role |
+|---|---|---|
+| video-cp1 | 192.168.124.10 | Control plane and NFS |
+| video-worker1 | 192.168.124.11 | Worker and Kafka broker |
+| video-worker2 | 192.168.124.12 | Worker and Kafka broker |
+| video-worker3 | 192.168.124.13 | Worker and Kafka broker |
+
+### VM setup and access
+
+Use the Kubespray inventory for your lab. Provide a default StorageClass
+and NFS client support on all workers. The lab used local-path storage
+for Kafka and exported /srv/video-conversion from video-cp1.
+
+    export KUBECONFIG="$HOME/code/cloud/kubespray/inventory/video-lab/artifacts/admin.conf"
+    export API_URL="http://192.168.124.11:30080"
+    kubectl config current-context
+    kubectl get nodes -o wide
+
+For a fresh deployment, distribute the application images to all workers
+using a registry or containerd imports into the k8s.io namespace.
+Follow the portable Kafka installation above. Set NFS_SERVER=192.168.124.10
+when applying shared storage. Use the existing application manifests and
+Helm instructions, skipping kind-specific image loading and TLS patches.
+
+On an existing cluster, verify readiness and run each port forward in
+a separate terminal with the same kubeconfig.
+
+    kubectl -n video-conversion get pods,hpa,scaledobject
+    curl -fsS "$API_URL/healthz"
+    kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
+    kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
+    kubectl -n chaos-mesh port-forward svc/chaos-dashboard 2333:2333
+
+Open the Scalable Video Conversion dashboard at http://localhost:3000.
+During shutdown, drain the queue and stop all workers before the NFS host.
+
+### Scaling and workload results
+
+One fixed worker achieved 17.69 jobs/min and three achieved 41.69 jobs/min
+(2.36x speedup). For the think-time comparison, five clients ran for five
+minutes per setting with autoscaling enabled and zero initial lag.
+
+| Think time | Jobs | Jobs/min | Mean E2E | p95 E2E | Peak workers |
+|---|---:|---:|---:|---:|---:|
+| 0 s | 167 | 31.99 | 9.18 s | 16.89 s | 3 |
+| 5 s | 124 | 23.94 | 7.32 s | 13.14 s | 2 |
+| 10 s | 96 | 18.41 | 6.02 s | 8.13 s | 2 |
+
+All 387 jobs completed without timeouts or failed HTTP requests.
+Rates include graceful completion. Each setting was tested once.
+
+### Fault tolerance
+
+Worker termination interrupted a conversion. After redelivery, all 20
+jobs completed. During the API outage, 11 of 35 submissions received
+acknowledgements and all 11 completed. Injected worker-to-Kafka delay
+increased mean terminal latency from 92.02 to 97.86 seconds (+6.35%).
+
+Commit 0066684 enabled producer idempotence with acks=all and a 55-second
+wait for Kafka confirmation. HTTP 202 confirms submission. A 503 or client
+timeout can leave the outcome uncertain. Retrying an HTTP upload can
+create a separate job.
+
+| Scenario | Passed trials | Acknowledged | Completed after reconciliation |
+|---|---:|---:|---:|
+| Broker failure, original | 1/3 | 58/60 | 58/60 |
+| Broker failure, modified | 3/3 | 60/60 | 60/60 |
+| Partition, original, 15 s timeout | 0/1 | 19/20 | 20/20 |
+| Partition, modified, 15 s timeout | 0/1 | 19/20 | 20/20 |
+| Partition, modified, 60 s timeout | 3/3 | 60/60 | 60/60 |
+
+Controller placement varied. The modified broker-failure trials targeted
+broker 1 while broker 0 was controller. Both 15-second partition trials
+failed the acknowledgement criterion. The two unacknowledged outputs
+passed full decoding. The 60-second trials showed no missing or duplicate
+new Kafka IDs. Two trials each had one consumer-group monitoring timeout.
+
+### Reproduce the partition test
+
+Only run in a dedicated lab after checking the context, namespace,
+broker readiness, zero lag and absence of active chaos experiments.
+Set CHAOS_VIDEO to the path of a ten-second 720p MP4.
+
+    export KAFKA_POD_SELECTOR=app=kafka-portable
+    export KAFKA_TARGET_SELECTOR=statefulset.kubernetes.io/pod-name=kafka-broker-1
+    export BROKER_CLI_POD=kafka-broker-0
+    python -u -m tests.chaos.runner.run_kafka_network_partition_under_load --video "$CHAOS_VIDEO" --jobs 20 --before-partition 3 --upload-interval 2 --partition-duration 30s --job-timeout 600 --recovery-timeout 180 --upload-http-timeout 60
+
+Omit the final option for the original 15-second client timeout.
+A longer wait can also delay later submissions in this sequential test.
+
+### Stability
+
+- Four-hour soak, original producer (FAILED). The client recorded 4,499
+  timely completions and two timeouts. Worker logs recorded 4,501 commits.
+  Both timed-out outputs passed decoding. All eight scaling cycles completed.
+- Fifteen-minute regression, modified producer (FAILED). All 355 jobs
+  completed and 35 sampled outputs passed. Workers stayed above one replica
+  between bursts. The runner could not confirm lag recovery for burst 2.
+  Final lag was zero. The run was too short to assess latency drift.
 
 ## Current status
 
-Status as of 2026-12-17.
+The integrated service was evaluated on kind and Kubespray in December 2026.
 
 ### Implemented and validated on kind
 
@@ -785,15 +889,13 @@ Status as of 2026-12-17.
 
 ### Remaining work
 
-- Kubespray deployment on VMs, including image distribution, storage provisioning, networking and application integration with the portable Kafka deployment.
-- Validate scalability and fault tolerance on the final VM cluster.
-- Final evaluation, report and demonstration.
+- Review the changes, complete the report and prepare the demonstration.
 
 ### Known limitations
 
 NFS and the single Traefik replica remain potential single points of failure. Kafka and monitoring use node-local persistent storage, and all kind nodes share one physical host. Permanent disk or host loss and forced API liveness-probe failure remain unverified. Network partition testing exposed an ambiguous upload acknowledgement. Worker processing is at-least-once, not transactionally exactly-once. Docker Compose tests predate the latest worker and monitoring changes and should be repeated.
 
-External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup. The portable Kafka installer has been validated separately on kind, not yet as part of the complete VM deployment.
+External registry DNS inside kind may require troubleshooting; preloaded images avoid this dependency at startup.
 
 Keep generated videos, local experimental measurements, screenshots, credentials and host-specific backups outside Git. Save experiment evidence separately for the final report.
 
@@ -810,7 +912,7 @@ Performance tests are implemented in loadtest/ using k6.
 
 ### Running tests
 
-Set BASE_URL to the target API address.
+Set API_URL in the shell. The commands pass it to k6 as BASE_URL.
 
 For Kubernetes, use the Traefik ingress address.
 For Docker Compose, use http://localhost:8000.
@@ -829,6 +931,14 @@ load with eight periodic bursts:
 The tests use a closed workload model: each virtual user
 submits a video and polls its status until completion,
 failure or timeout before submitting another video.
+
+### Client think time
+
+The shared helper waits THINK_TIME seconds after each attempt (default 0).
+POLL_INTERVAL controls status polling while a job is outstanding.
+Think time contributes to iteration duration and is excluded from job latency.
+
+    k6 run -e BASE_URL="$API_URL" -e VUS=5 -e DURATION=5m -e THINK_TIME=5 loadtest/upload.js
 
 ### Test workload
 
@@ -944,6 +1054,6 @@ Normal autoscaling limits were restored after testing.
   soak experiment with periodic bursts.
 - Stability beyond four hours and independent repetitions
   remain unverified.
-- Results should be validated on the final Kubespray deployment.
+- See [Kubespray evaluation](#kubespray-evaluation) for VM results.
 - Successful job completion does not independently verify every
   output video's integrity.
